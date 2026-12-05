@@ -435,11 +435,12 @@ test('aiReplyOk rejects empty, too short, price-stating and name-changing replie
   assert.equal(RX.aiReplyOk('Hi Dr. [NAME], please approve apixaban, thank you very much.', d).ok, false);
 });
 
-test('aiReplyOk cuts a huge reply and the name check ignores case', () => {
+test('aiReplyOk rejects an over-long reply (never a cut one) and the name check ignores case', () => {
   const d = byName('ELIQUIS 5 MG TABLET');
-  const r = RX.aiReplyOk('Hi Dr. [NAME], please renew eliquis 5 mg tablet. ' + 'a'.repeat(5000), d);
-  assert.equal(r.ok, true);
-  assert.equal(r.text.length, 1200);
+  const lead = 'Hi Dr. [NAME], please renew eliquis 5 mg tablet. ';
+  assert.equal(RX.aiReplyOk(lead + 'a'.repeat(5000), d).ok, false);
+  assert.equal(RX.aiReplyOk(lead + 'a'.repeat(1200 - lead.length), d).ok, true, 'exactly at the limit');
+  assert.equal(RX.aiReplyOk(lead + 'a'.repeat(1201 - lead.length), d).ok, false, 'one over');
 });
 
 test('aiReplyOk never lets markup through as anything but text (a string is returned, nothing is parsed)', () => {
@@ -534,4 +535,26 @@ test('quick-try chips (rule 12) also find something in the real file when it is 
   [...html.matchAll(/data-rx-q="([^"]+)"/g)].forEach((m) => assert.ok(RX.searchView(data.drugs, m[1]).total > 0, 'real: ' + m[1]));
   const brand = RX.searchView(data.drugs, brandChipQuery(html)).shown[0];
   assert.ok(RX.savingLine(RX.cardModel(brand, 30)), 'real: the Brand vs generic chip must show a saving');
+});
+
+test('genericSavings: below 1% is no saving; the callout and the card badge stay hidden', () => {
+  assert.equal(RX.genericSavings({ p: 10, gp: 9.97 }), null);
+  assert.equal(RX.genericSavings({ p: 10, gp: 9.9 }), 1);
+  assert.equal(RX.cardModel(Object.assign(plain('B9'), { t: 'B', p: 10, gp: 9.97 }), 30).saving, null);
+});
+
+test('fill is one pass: a [NAME] inside a drug name stays text in the drug name', () => {
+  const doc = RX.handoff(plain('EVIL [NAME] TABLET'), 'prior-auth', 'Lee').doc;
+  assert.ok(doc.includes('EVIL [NAME] TABLET') && doc.includes('Dr. Lee'));
+});
+
+test('aiPrompt: a blank, whitespace-only or invisible-character note adds no note line', () => {
+  const d = byName('LISINOPRIL 10 MG TABLET');
+  ['  ', '\u200b', '\u202e\u0007', '\n\t'].forEach((n) => assert.ok(!/patient also wants/.test(RX.aiPrompt('prior-auth', d, 30, n)), JSON.stringify(n)));
+});
+
+test('unitPrice never shows a real positive price as $0.00', () => {
+  assert.equal(RX.unitPrice(0.000004), '<$0.00001');
+  assert.equal(RX.unitPrice(0.00001), '$0.00001');
+  assert.equal(RX.unitPrice(0.000005), '$0.00001');
 });

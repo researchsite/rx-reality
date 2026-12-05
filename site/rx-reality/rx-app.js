@@ -309,10 +309,17 @@
     }).catch(function () { tag.textContent = 'On-device AI: not available on this device'; });
   }
 
-  function aiReset() {
+  // Stop a model call that is running; whatever reply is already on screen stays.
+  function aiCancel() {
     aiGen.cancel();
     if (aiCtl) aiCtl.abort();
     aiCtl = null;
+    $('rx-ai-btn').disabled = false;
+  }
+
+  // Drop the reply as well (another drug or reason, a new quantity, Clear).
+  function aiReset() {
+    aiCancel();
     S.aiRaw = '';
     delete S.shown['rx-ai-text'];
     $('rx-ai-out').hidden = true;
@@ -327,7 +334,7 @@
   }
 
   function runAi() {
-    aiReset();
+    aiCancel();                       // a failed second try must not take away the first reworded message
     var token = aiGen.next();
     var ctl = aiCtl = new AbortController();
     var drug = S.drug;

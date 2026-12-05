@@ -21,7 +21,7 @@
 
   <!-- Same relative paths as the live site: this folder is copied to the site root as /rx-reality/ -->
   <link rel="stylesheet" href="../includes/brand.css">
-  <link rel="stylesheet" href="./rx.css?v=2026120502">
+  <link rel="stylesheet" href="./rx.css?v=2026120503">
   <script type="text/javascript" async src="../includes/analytics.js"></script>
 </head>
 <body>
@@ -100,7 +100,7 @@
 
       <div class="rw-rx-grid" id="rx-results" data-clarity-mask="True"></div>
 
-      <section class="rw-rx-detail" id="rx-detail" aria-live="polite" data-clarity-mask="True" hidden>
+      <section class="rw-rx-detail" id="rx-detail" data-clarity-mask="True" hidden>
         <div class="rw-rx-detail-head">
           <div>
             <h2 class="rw-rx-detail-title" id="rx-sel-name"></h2>
@@ -111,7 +111,7 @@
 
         <div class="rw-rx-qty" id="rx-qty" role="group" aria-label="Quantity"></div>
 
-        <div class="rw-rx-calc">
+        <div class="rw-rx-calc" aria-live="polite">
           <div class="rw-rx-cell">
             <div class="rw-rx-cell-lbl">Pharmacy wholesale (CMS NADAC)</div>
             <div class="rw-rx-cell-val" id="rx-val-wholesale"></div>
@@ -135,6 +135,7 @@
 
         <div class="rw-rx-forms" id="rx-forms" hidden>
           <h3 class="rw-rx-forms-title">Other forms of this medicine</h3>
+          <p class="rw-rx-qty-hint">Matched by the first word of the name, so check the strength and form before comparing.</p>
           <ul class="rw-rx-forms-list" id="rx-forms-list"></ul>
         </div>
 
@@ -188,7 +189,7 @@
 <div id="rw-footer" data-linkedin="" data-related='[]'></div>
 <script src="../includes/rw-footer.js?v=20261107"></script>
 
-<script src="./rx.js?v=2026120502"></script>
-<script src="./rx-app.js?v=2026120502"></script>
+<script src="./rx.js?v=2026120503"></script>
+<script src="./rx-app.js?v=2026120503"></script>
 </body>
 </html>

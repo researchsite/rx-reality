@@ -112,7 +112,8 @@
   // Brand price vs its generic: percent saved, or null when there is no generic price or it is not lower.
   function genericSavings(drug) {
     if (drug.gp == null || !(drug.gp > 0) || !(drug.gp < drug.p)) return null;
-    return Math.round((1 - drug.gp / drug.p) * 100);
+    var pct = Math.round((1 - drug.gp / drug.p) * 100);
+    return pct >= 1 ? pct : null;           // 0% lower is not worth a callout
   }
 
   // --- Search (FR-1.2, 5.1) ---------------------------------------------------------------------------------------
@@ -151,7 +152,7 @@
   // --- Scripts (FR-3.4, rule 9) --------------------------------------------------------------------------------------
   // Put values into [SLOT] markers as plain text: split/join, never String.replace with a string (it would act on $&, $1, $` in a name).
   function fill(template, values) {
-    return Object.keys(values).reduce(function (t, k) { return t.split('[' + k + ']').join(values[k]); }, template);
+    return template.replace(/\[([A-Z]+)\]/g, function (slot, key) { return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : slot; });
   }
   function pharmacistScript(reason, drug) {
     var p = PLAYBOOKS[reason] || PLAYBOOKS['prior-auth'];
@@ -230,6 +231,7 @@
 
   // A price per single unit, as many decimals as the data has (up to 5) but never fewer than 2: $0.36675, $5.00.
   function unitPrice(n) {
+    if (Number(n) > 0 && Number(n) < 0.000005) return '<$0.00001';   // never show a real price as $0.00
     var s = Number(n).toFixed(5).replace(/0+$/, '');
     var decimals = s.length - s.indexOf('.') - 1;
     return '$' + (decimals < 2 ? s + '00'.slice(0, 2 - decimals) : s);
@@ -322,6 +324,7 @@
 
   function aiPrompt(reason, drug, qty, note) {
     var key = reasonKey(reason);
+    var extra = clean(note).slice(0, AI_NOTE_MAX);
     var q = cleanQty(qty, drug.u);
     return [
       'Reword this short patient message to a doctor\'s office so it is polite, clear and under 90 words. Plain text only, no markdown, no list.',
@@ -330,14 +333,15 @@
       'Do not mention any price, cost figure, dollar amount or percentage. Do not add medical advice.',
       'Situation: ' + PLAYBOOKS[key].label + '. Quantity discussed: ' + q + ' ' + unitInfo(drug.u).label + '.',
       'Starting message: ' + fill(PLAYBOOKS[key].doc, { DRUG: clean(drug.n), NAME: NAME_SLOT }),
-      note ? 'The patient also wants to say: ' + clean(note).slice(0, AI_NOTE_MAX) : ''
+      extra ? 'The patient also wants to say: ' + extra : ''
     ].filter(Boolean).join('\n');
   }
 
   // Is the model's reply fit to show? Returns {ok:true, text} or {ok:false, why}. It must keep the medicine name, must not state a price,
   // and must be a sensible length. Anything else is dropped and the page keeps the template.
   function aiReplyOk(raw, drug) {
-    var text = cleanBlock(raw).slice(0, AI_REPLY_MAX);
+    var text = cleanBlock(raw);
+    if (text.length > AI_REPLY_MAX) return { ok: false, why: 'The model wrote far more than a short message.' };
     if (text.length < AI_REPLY_MIN) return { ok: false, why: 'The model returned nothing usable.' };
     var name = clean(drug.n).toLowerCase();
     if (text.toLowerCase().indexOf(name) === -1) return { ok: false, why: 'The model changed the medicine name.' };
