@@ -39,6 +39,10 @@ One place to track what reviewers found, what was decided and where it stands. A
 | F24 | trivial | `site/tests/rx.test.js` | Test used its own copy of the class and unit term maps | Fixed | The maps live in `rx.js` (`RX.KIND_TERM`, `RX.UNIT_TERM`); the page reads them; the test reads the same | `F24 the term of every class and unit ...` |
 | F25 | minor | `rx-webmcp.js` | A duplicate `registerTool` rejects (a promise) and logged an unhandled rejection | Fixed | The returned promise gets a handler | `test_the_webmcp_file_never_throws_out_of_call...` |
 
+### R1 follow-up: SEO (requested by the person, not a review finding)
+
+Title, description, canonical, robots, Open Graph (with a 1200 x 630 share image), Twitter card, JSON-LD (`WebApplication`, `FAQPage`, `BreadcrumbList`) and a visible FAQ whose text equals the structured data. Tested in `tests/test_seo.py`. Not done here (the site repo, not this one): `sitemap.xml`, `llms.txt`, the page's entry in the site's own search index, and `webmcp:*` page typing in `rw-nav.js`.
+
 ## Open items carried from earlier review rounds (Low, not decided or not done)
 
 These were reported in earlier PR texts as Low findings. They are listed here so they are tracked, not forgotten.

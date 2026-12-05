@@ -3,29 +3,143 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RxReality: what a prescription costs the pharmacy | RawWeights</title>
-  <meta name="description" content="Blocked at the pharmacy counter? See the weekly CMS NADAC wholesale price, a transparent fair-cash target, other forms of the same drug, and what to say to the pharmacist and your doctor. Free, private, no login.">
+  <title>Check a prescription's real cost | RxReality by RawWeights</title>
+  <meta name="description" content="What does your prescription really cost? See what pharmacies pay (CMS NADAC), a fair cash price, and what to say when insurance says no. Free and private.">
   <meta name="author" content="RawWeights">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="application-name" content="RxReality">
+  <meta name="theme-color" content="#f26a1b">
   <link rel="canonical" href="https://rawweights.com/rx-reality/">
 
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://rawweights.com/rx-reality/">
-  <meta property="og:title" content="RxReality: what a prescription costs the pharmacy | RawWeights">
-  <meta property="og:description" content="The weekly CMS NADAC wholesale price, a fair-cash target and counter scripts for a blocked prescription.">
+  <meta property="og:title" content="Check a prescription's real cost | RxReality by RawWeights">
+  <meta property="og:description" content="See what pharmacies pay for your medicine, a fair cash price, and plain-English help when insurance says no. Scan a prescription. Free, private, no login.">
   <meta property="og:site_name" content="RawWeights">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image" content="https://rawweights.com/rx-reality/og-image.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="RxReality: What does your prescription really cost? What pharmacies pay, a fair cash price, and plain-English help when insurance says no.">
   <meta name="twitter:card" content="summary_large_image">
-  <!-- og:image / twitter:image: add with the share-image ticket (see README, build order) -->
+  <meta name="twitter:title" content="Check a prescription's real cost | RxReality by RawWeights">
+  <meta name="twitter:description" content="See what pharmacies pay for your medicine, a fair cash price, and plain-English help when insurance says no. Scan a prescription. Free, private, no login.">
+  <meta name="twitter:image" content="https://rawweights.com/rx-reality/og-image.png">
+  <meta name="twitter:image:alt" content="RxReality: What does your prescription really cost? What pharmacies pay, a fair cash price, and plain-English help when insurance says no.">
 
   <!-- Theme: must be first, prevents a dark/light flash. Same script as the other pages. -->
   <script>(function(){var t=localStorage.getItem('rw-theme')||(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);})();</script>
 
   <!-- Same relative paths as the live site: this folder is copied to the site root as /rx-reality/ -->
   <link rel="stylesheet" href="../includes/brand.css">
-  <link rel="stylesheet" href="./rx.css?v=2026120516">
+  <link rel="stylesheet" href="./rx.css?v=2026120517">
   <!-- The page logic and the tools for the visitor's own agent (WebMCP) load here, before rw-nav.js, which registers window.RW_PAGE_TOOLS once. -->
-  <script src="./rx.js?v=2026120516"></script>
-  <script src="./rx-webmcp.js?v=2026120516"></script>
+  <script src="./rx.js?v=2026120517"></script>
+  <script src="./rx-webmcp.js?v=2026120517"></script>
   <script type="text/javascript" async src="../includes/analytics.js"></script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      "@id": "https://rawweights.com/rx-reality/#app",
+      "name": "RxReality",
+      "url": "https://rawweights.com/rx-reality/",
+      "description": "What does your prescription really cost? See what pharmacies pay (CMS NADAC), a fair cash price, and what to say when insurance says no. Free and private.",
+      "applicationCategory": "HealthApplication",
+      "operatingSystem": "Any (web browser)",
+      "browserRequirements": "Requires JavaScript. Scanning a prescription needs Chrome with built-in AI.",
+      "isAccessibleForFree": true,
+      "inLanguage": "en-US",
+      "image": "https://rawweights.com/rx-reality/og-image.png",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "publisher": {
+        "@type": "Organization",
+        "name": "RawWeights",
+        "url": "https://rawweights.com"
+      },
+      "featureList": [
+        "Price a medicine from the weekly CMS NADAC data",
+        "Fair cash price target",
+        "Scan a prescription with several medicines on your own device",
+        "Plain-English explanation of an insurance rejection",
+        "Words to say to the pharmacist and the doctor",
+        "Tools for your own AI agent (WebMCP)"
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://rawweights.com/rx-reality/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Where do the prices come from?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "From CMS NADAC, the National Average Drug Acquisition Cost, a public file that Medicare and Medicaid publish every week. It is the average price US retail pharmacies pay to buy a drug. Every number on the page carries the date of the file."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is that the price I will pay?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. NADAC is what pharmacies pay, not a retail price. The fair cash target (wholesale plus 15% plus a $6 dispensing fee) is a starting point for a conversation with your pharmacy, not a quote."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is my prescription uploaded anywhere?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. The page has no server for your data. What you type stays in your browser tab, and a photo of a prescription is read on your own device by Chrome's built-in AI. It is never uploaded or saved."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What does \"Reject 75\" or \"prior authorization\" mean?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Reject 75 means prior authorization is required: your plan wants your doctor's approval before it will pay. Nothing is wrong with the prescription. The Insurance said no tab explains common reject codes in plain English and gives you the words to say."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which browsers can scan a prescription?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Scanning needs Chrome with its built-in AI model. In any other browser you can still search a medicine, price a quantity, explain an insurance message and build a list by typing."
+          }
+        }
+      ]
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://rawweights.com/rx-reality/#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "RawWeights",
+          "item": "https://rawweights.com/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "RxReality",
+          "item": "https://rawweights.com/rx-reality/"
+        }
+      ]
+    }
+  ]
+}
+  </script>
 </head>
 <body>
 
@@ -248,7 +362,7 @@
   </section>
 
   <details class="rw-rx-about" id="rx-about">
-    <summary>How the prices are worked out, and about this data</summary>
+    <summary>How the prices are worked out, common questions and about this data</summary>
     <div class="rw-rx-kpis">
       <div class="rw-rx-kpi"><div class="rw-rx-kpi-val" id="rx-kpi-count">&ndash;</div><div class="rw-rx-kpi-lbl">Medicines in the file</div></div>
       <div class="rw-rx-kpi"><div class="rw-rx-kpi-val">+15% + $6</div><div class="rw-rx-kpi-lbl">Fair-cash formula <button type="button" class="rw-rx-info" data-rx-term="fair-cash">i</button></div></div>
@@ -256,6 +370,21 @@
       <div class="rw-rx-kpi"><div class="rw-rx-kpi-val">EA / GM / ML</div><div class="rw-rx-kpi-lbl">Unit-aware maths <button type="button" class="rw-rx-info" data-rx-term="per-unit">i</button></div></div>
     </div>
     <p class="rw-rx-ai-note"><span class="rw-rx-ai-tag" id="rx-ai-status">On-device AI: not checked</span><br>Prices are plain arithmetic on one public number and never use AI. Chrome's built-in model, if you turn it on, may only reword the doctor message and read the photos you choose, on this computer.</p>
+    <section class="rw-rx-faq" aria-labelledby="rx-faq-title">
+      <h2 class="rw-rx-panel-title" id="rx-faq-title">Common questions</h2>
+      <dl>
+        <dt>Where do the prices come from?</dt>
+        <dd>From CMS NADAC, the National Average Drug Acquisition Cost, a public file that Medicare and Medicaid publish every week. It is the average price US retail pharmacies pay to buy a drug. Every number on the page carries the date of the file.</dd>
+        <dt>Is that the price I will pay?</dt>
+        <dd>No. NADAC is what pharmacies pay, not a retail price. The fair cash target (wholesale plus 15% plus a $6 dispensing fee) is a starting point for a conversation with your pharmacy, not a quote.</dd>
+        <dt>Is my prescription uploaded anywhere?</dt>
+        <dd>No. The page has no server for your data. What you type stays in your browser tab, and a photo of a prescription is read on your own device by Chrome's built-in AI. It is never uploaded or saved.</dd>
+        <dt>What does "Reject 75" or "prior authorization" mean?</dt>
+        <dd>Reject 75 means prior authorization is required: your plan wants your doctor's approval before it will pay. Nothing is wrong with the prescription. The Insurance said no tab explains common reject codes in plain English and gives you the words to say.</dd>
+        <dt>Which browsers can scan a prescription?</dt>
+        <dd>Scanning needs Chrome with its built-in AI model. In any other browser you can still search a medicine, price a quantity, explain an insurance message and build a list by typing.</dd>
+      </dl>
+    </section>
   </details>
 
   <p class="rw-rx-foot" id="rx-footer-note">Data: CMS National Average Drug Acquisition Cost (NADAC), public. Prices are as of the date shown above. We store nothing about you: what you type stays in this tab, and analytics counts page views and clicks but never records the masked parts.</p>
@@ -266,6 +395,6 @@
 <div id="rw-footer" data-linkedin="" data-related='[]'></div>
 <script src="../includes/rw-footer.js?v=20261107"></script>
 
-<script src="./rx-app.js?v=2026120516"></script>
+<script src="./rx-app.js?v=2026120517"></script>
 </body>
 </html>

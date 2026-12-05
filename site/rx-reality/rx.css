@@ -201,3 +201,9 @@
 @media (prefers-reduced-motion: reduce) {
   .rw-rx-btn { transition: none; }
 }
+
+/* Common questions (also published as FAQ structured data: the text here and there is the same) */
+.rw-rx-faq { margin-top: 1rem; padding-top: 0.5rem; border-top: 1px solid var(--rw-border); }
+.rw-rx-faq dl { margin: 0; }
+.rw-rx-faq dt { margin-top: 0.8rem; font-weight: 700; }
+.rw-rx-faq dd { margin: 0.2rem 0 0; font-size: 0.9rem; color: var(--rw-text-muted); }
