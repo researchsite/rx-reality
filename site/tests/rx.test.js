@@ -933,7 +933,7 @@ test('unitKind and scanQuantity: the number is used only when what it counts agr
   assert.deepEqual(RX.scanQuantity(ea, { quantity: 90, quantityUnit: 'tablets' }), { qty: 90, note: '' });
   assert.deepEqual(RX.scanQuantity(ea, { quantity: 90, quantityUnit: '' }), { qty: 90, note: '' });
   assert.equal(RX.scanQuantity(ea, { quantity: 1, quantityUnit: 'inhaler' }).qty, 1, 'one inhaler is priced per each');
-  ['bottle', 'boxes', 'tube', 'pack', 'mg', 'oz', 'bottles of 100'].forEach((u) => assert.equal(RX.scanQuantity(ea, { quantity: 2, quantityUnit: u }).qty, null, u + ' is not a number of tablets'));
+  ['bottle', 'boxes', 'tube', 'pack', 'mg', 'oz', 'bottles of 100', 'kit', 'pump', 'syringe', 'cartridge'].forEach((u) => assert.equal(RX.scanQuantity(ea, { quantity: 2, quantityUnit: u }).qty, null, u + ' is not a number of tablets'));
   assert.equal(RX.scanQuantity(ea, { quantity: 30, quantityUnit: 'g' }).qty, null, 'grams for a tablet make no sense');
   assert.equal(RX.scanQuantity(gm, { quantity: 30, quantityUnit: 'g' }).qty, 30, '30 g of ointment is 30 grams');
   assert.equal(RX.scanQuantity(gm, { quantity: 1, quantityUnit: 'tube' }).qty, null, 'a tube is not 1 gram');

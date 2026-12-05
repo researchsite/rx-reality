@@ -32,8 +32,8 @@
   var footerText = footerNode ? footerNode.textContent : '';   // as written in index.html, kept so a later load can put it back
   var aiGen = RX.generation();        // a newer ask, another drug or reason, or Clear makes an older model answer stale (rule 8)
   var aiCtl = null;
-  var scanGen = RX.generation();      // a newer scan, another file or Clear makes an older read stale (rule 8)
-  var scanCtl = null;
+  var scanGen = { rx: RX.generation(), deny: RX.generation() };   // a newer scan of the same kind, another file or Clear makes an older read stale (rule 8)
+  var scanCtl = { rx: null, deny: null };
   var denyNotes = [];                 // "pick a medicine first" notes of the insurance cards, cleared once a medicine is picked
   var scanReady = false;              // the on-device model can read pictures
   var SCAN_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'image' }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
@@ -515,12 +515,17 @@
     return r.result;
   }
 
-  function renderList(focusRow) {
-    dropStalePop();
+  var listCells = [];                   // the money cells of each drawn row, and the totals, so a quantity change can update them in place
+  var listTotals = null;
+
+  function renderList() {
+    closePop();
     var v = RX.listView(S.list);
     $('rx-list-count').textContent = String(v.count);
     var out = $('rx-list-out');
     out.textContent = '';
+    listCells = [];
+    listTotals = null;
     $('rx-list-actions').hidden = !v.count;
     if (!v.count) {
       delete S.shown['rx-list-text'];
@@ -528,35 +533,55 @@
       out.appendChild(message('Your list is empty', 'Add a medicine with "Add to my list" on its price card, or scan a prescription and add everything it lists.'));
       return;
     }
-    v.rows.forEach(function (r, rowIndex) {
-      var qty = el('input', { type: 'number', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'data-list-row': String(rowIndex), 'aria-label': 'Quantity of ' + r.name + ' in ' + r.unitLabel });
+    v.rows.forEach(function (r) {
+      var qty = el('input', { type: 'number', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'aria-label': 'Quantity of ' + r.name + ' in ' + r.unitLabel });
       qty.value = String(r.qty);
+      var whole = el('div', { className: 'rw-rx-list-money' }, '');
+      var fair = el('div', { className: 'rw-rx-list-money' }, '');
+      listCells.push({ drug: r.drug, whole: whole, fair: fair });
       qty.addEventListener('change', function () {
         var n = RX.parseQty(qty.value);
         if (n !== null) S.list = RX.listSetQty(S.list, r.drug, n);
-        renderList(rowIndex);                       // the row is redrawn: put the keyboard back where it was
+        var now = S.list.filter(function (x) { return x.drug === r.drug; })[0];
+        if (now) qty.value = String(now.qty);       // empty, 0 or text keeps the quantity that was priced
+        refreshList();                              // only numbers change: the focused control stays where it is
       });
       var rm = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small', 'aria-label': 'Remove ' + r.name + ' from my list' }, 'Remove');
       rm.addEventListener('click', function () { S.list = RX.listRemove(S.list, r.drug); renderList(); });
       var open = el('button', { type: 'button', className: 'rw-rx-link-btn' }, 'See price and what to say');
-      open.addEventListener('click', function () { showTab('price', true); select(r.drug); setQty(r.qty); var box = $('rx-qty-custom'); if (box) box.value = String(S.qty); });
+      open.addEventListener('click', function () { showTab('price', true); select(r.drug); var cur = S.list.filter(function (x) { return x.drug === r.drug; })[0]; setQty(cur ? cur.qty : r.qty); var box = $('rx-qty-custom'); if (box) box.value = String(S.qty); });
       out.appendChild(el('div', { className: 'rw-rx-list-row' }, [
         el('div', {}, [el('div', { className: 'rw-rx-list-name' }, r.name), el('div', { className: 'rw-rx-qty-hint' }, r.perUnit), open]),
         el('label', {}, [el('span', { className: 'rw-rx-qty-hint' }, 'Quantity'), qty]),
-        el('div', { className: 'rw-rx-list-money' }, [el('div', { className: 'rw-rx-qty-hint' }, 'Wholesale'), r.wholesale]),
-        el('div', { className: 'rw-rx-list-money' }, [el('div', { className: 'rw-rx-qty-hint' }, 'Fair cash'), r.fairCash]),
+        el('div', {}, [el('div', { className: 'rw-rx-qty-hint' }, 'Wholesale'), whole]),
+        el('div', {}, [el('div', { className: 'rw-rx-qty-hint' }, 'Fair cash'), fair]),
         rm
       ]));
     });
+    var totalWhole = el('div', { className: 'rw-rx-cell-val' }, '');
+    var totalFair = el('div', { className: 'rw-rx-cell-val' }, '');
+    listTotals = { whole: totalWhole, fair: totalFair };
     out.appendChild(el('div', { className: 'rw-rx-list-total' }, [
-      el('div', { className: 'rw-rx-cell' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Total the pharmacy pays ', termButton('wholesale')]), el('div', { className: 'rw-rx-cell-val' }, v.wholesale)]),
-      el('div', { className: 'rw-rx-cell is-main' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Total fair cash target ', termButton('fair-cash')]), el('div', { className: 'rw-rx-cell-val' }, v.fairCash),
+      el('div', { className: 'rw-rx-cell' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Total the pharmacy pays ', termButton('wholesale')]), totalWhole]),
+      el('div', { className: 'rw-rx-cell is-main' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Total fair cash target ', termButton('fair-cash')]), totalFair,
         el('div', { className: 'rw-rx-cell-note' }, 'Each medicine includes its own $6 dispensing fee.')])
     ]));
     if (v.full) out.appendChild(el('p', { className: 'rw-rx-qty-hint' }, 'The list is full (' + RX.LIST_MAX + ' medicines). Remove one to add another.'));
+    refreshList();
+  }
+
+  // Put the numbers of the current list into the cells that are on screen (and into the text that Copy uses).
+  function refreshList() {
+    var v = RX.listView(S.list);
+    v.rows.forEach(function (r, i) {
+      if (!listCells[i]) return;
+      listCells[i].whole.textContent = r.wholesale;
+      listCells[i].fair.textContent = r.fairCash;
+    });
+    if (listTotals) { listTotals.whole.textContent = v.wholesale; listTotals.fair.textContent = v.fairCash; }
+    $('rx-list-count').textContent = String(v.count);
     show('rx-list-text', RX.listText(v, S.data ? S.data.as_of : ''));
     resetCopyButtons();
-    if (focusRow !== undefined) { var again = out.querySelector('[data-list-row="' + focusRow + '"]'); if (again) again.focus(); }
   }
 
   $('rx-add-list').addEventListener('click', function () {
@@ -605,6 +630,7 @@
   }
 
   function renderDenial() {
+    closePop();
     var out = $('rx-deny-out');
     var r = RX.explainDenial($('rx-deny-text').value);
     out.textContent = '';
@@ -615,6 +641,7 @@
 
   // One group per rejected medicine found on a notice: the medicine, what the notice said, and the explanation of it.
   function renderDenialItems(items, demo) {
+    closePop();
     var out = $('rx-deny-scan-out');
     out.textContent = '';
     denyNotes = [];
@@ -649,6 +676,7 @@
   // ---------------------------------------------------------------------------------------------------------------
   // Scan a photo (rule 7: on-device model, photo never leaves the device, the person confirms what was read)
   function say(kind, text) {
+    closePop();
     var out = $(KINDS[kind].out);
     out.textContent = '';
     out.appendChild(el('p', {}, text));
@@ -700,39 +728,34 @@
     }).then(function (reply) { bitmap.close(); return reply; }, function (e) { bitmap.close(); throw e; });
   }
 
-  function scanCancel() {
-    scanGen.cancel();
-    if (scanCtl) scanCtl.abort();
-    scanCtl = null;
+  function scanCancel(kind) {
+    scanGen[kind].cancel();
+    if (scanCtl[kind]) scanCtl[kind].abort();
+    scanCtl[kind] = null;
   }
 
-  function scanClearKind(kind) { $(KINDS[kind].out).textContent = ''; }
+  function scanClearKind(kind) { scanCancel(kind); $(KINDS[kind].out).textContent = ''; }
 
-  function scanClear() {
-    scanCancel();
-    $('rx-scan-out').textContent = '';
-    $('rx-deny-scan-out').textContent = '';
-  }
+  function scanClear() { scanClearKind('rx'); scanClearKind('deny'); }
 
   function runScan(kind, source) {
     var k = KINDS[kind];
     if (kind === 'rx' && !S.data) { say(kind, 'The price file is not loaded yet. Wait for it, or press Try again above.'); return; }
-    scanCancel();
-    scanClearKind(kind);
-    var token = scanGen.next();
-    var ctl = scanCtl = new AbortController();
+    scanClearKind(kind);                             // only this kind: a scan of the other kind keeps running and keeps its results
+    var token = scanGen[kind].next();
+    var ctl = scanCtl[kind] = new AbortController();
     var sample = source === 'sample';
     say(kind, sample && !scanReady ? 'Loading the sample.' : 'Reading the ' + k.what + ' on this device. The first use may download the model.');
     (sample ? sampleBitmap(k.samplePath()) : fileBitmap(source)).then(function (bitmap) {
       if (sample && !scanReady) { bitmap.close(); return { demo: true, raw: k.sample }; }
       return readWithModel(kind, bitmap, ctl).then(function (raw) { return { demo: false, raw: raw }; });
     }).then(function (r) {
-      if (!scanGen.current(token)) return;
+      if (!scanGen[kind].current(token)) return;
       var parsed = k.parse(r.raw);
       if (!parsed.ok) { say(kind, parsed.why + ' Try a clearer, straight-on photo, or type it instead.'); return; }
       if (kind === 'rx') renderScanItems(parsed.items, r.demo); else renderDenialItems(parsed.items, r.demo);
     }).catch(function (e) {
-      if (!scanGen.current(token) || (e && e.name === 'AbortError')) return;
+      if (!scanGen[kind].current(token) || (e && e.name === 'AbortError')) return;
       var why = e && e.name === 'ScanFileError' ? e.message : e && e.name === 'NotAllowedError' ? 'Chrome needs a fresh click to start the model. Press the scan button again.' : RX.describeAiError(e);
       say(kind, why + ' You can still type it instead.');
     });
@@ -740,6 +763,7 @@
 
   // One card per medicine on the prescription: what was read, a list of matching medicines to choose from, and what to do with it.
   function renderScanItems(items, demo) {
+    closePop();
     var out = $('rx-scan-out');
     out.textContent = '';
     out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '),

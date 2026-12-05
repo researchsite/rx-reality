@@ -618,15 +618,15 @@
     });
   }
 
-  // What a prescription's quantity counts: a plain count (tablets, patches, units), grams, millilitres, a device that is one piece (inhaler, pen, kit,
-  // vial, syringe), or any other package (bottle, box, tube, pack: how many pieces are in it is not known).
+  // What a prescription's quantity counts: a plain count (tablets, patches, units), grams, millilitres, a device that is one priced piece (inhaler, pen,
+  // vial), or any other package (bottle, box, tube, pack, kit, pump: how many pieces or doses are in it is not known).
   function unitKind(text) {
     var t = clean(text).toLowerCase().replace(/\./g, '');
     if (!t) return 'count';
     if (/^(?:g|gm|gms|gram|grams)$/.test(t)) return 'gram';
     if (/^(?:ml|mls|milliliters?|millilitres?|cc)$/.test(t)) return 'ml';
     if (/^(?:tabs?|tablets?|caps?|capsules?|patch(?:es)?|each|ea|units?|pills?|counts?|ct|doses?|softgels?)$/.test(t)) return 'count';
-    if (/^(?:inhalers?|pens?|kits?|vials?|syringes?|cartridges?|pumps?)$/.test(t)) return 'device';
+    if (/^(?:inhalers?|pens?|vials?)$/.test(t)) return 'device';
     return 'package';
   }
 
