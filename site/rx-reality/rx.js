@@ -638,7 +638,7 @@
     var kind = unitKind(scan.quantityUnit);
     var fits = drug.u === 'EA' ? (kind === 'count' || kind === 'device') : drug.u === 'GM' ? kind === 'gram' : kind === 'ml';
     if (fits) return { qty: scan.quantity, note: '' };
-    var per = drug.u === 'EA' ? 'tablet, capsule or unit' : drug.u === 'GM' ? 'gram' : 'millilitre';
+    var per = drug.u === 'EA' ? 'piece (tablet, capsule, patch or one device)' : drug.u === 'GM' ? 'gram' : 'millilitre';
     var said = scan.quantity + (clean(scan.quantityUnit) ? ' ' + clean(scan.quantityUnit) : '');
     return { qty: null, note: 'The prescription says ' + said + ', but this medicine is priced per ' + per + '. Set the real amount in ' + unitInfo(drug.u).label + ' yourself.' };
   }

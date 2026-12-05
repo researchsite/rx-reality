@@ -519,13 +519,13 @@
   var listTotals = null;
 
   function renderList() {
-    closePop();
     var v = RX.listView(S.list);
     $('rx-list-count').textContent = String(v.count);
     var out = $('rx-list-out');
     out.textContent = '';
     listCells = [];
     listTotals = null;
+    dropStalePop();
     $('rx-list-actions').hidden = !v.count;
     if (!v.count) {
       delete S.shown['rx-list-text'];
@@ -536,8 +536,8 @@
     v.rows.forEach(function (r) {
       var qty = el('input', { type: 'number', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'aria-label': 'Quantity of ' + r.name + ' in ' + r.unitLabel });
       qty.value = String(r.qty);
-      var whole = el('div', { className: 'rw-rx-list-money' }, '');
-      var fair = el('div', { className: 'rw-rx-list-money' }, '');
+      var whole = el('div', {}, '');
+      var fair = el('div', {}, '');
       listCells.push({ drug: r.drug, whole: whole, fair: fair });
       qty.addEventListener('change', function () {
         var n = RX.parseQty(qty.value);
@@ -553,8 +553,8 @@
       out.appendChild(el('div', { className: 'rw-rx-list-row' }, [
         el('div', {}, [el('div', { className: 'rw-rx-list-name' }, r.name), el('div', { className: 'rw-rx-qty-hint' }, r.perUnit), open]),
         el('label', {}, [el('span', { className: 'rw-rx-qty-hint' }, 'Quantity'), qty]),
-        el('div', {}, [el('div', { className: 'rw-rx-qty-hint' }, 'Wholesale'), whole]),
-        el('div', {}, [el('div', { className: 'rw-rx-qty-hint' }, 'Fair cash'), fair]),
+        el('div', { className: 'rw-rx-list-money' }, [el('div', { className: 'rw-rx-qty-hint' }, 'Wholesale'), whole]),
+        el('div', { className: 'rw-rx-list-money' }, [el('div', { className: 'rw-rx-qty-hint' }, 'Fair cash'), fair]),
         rm
       ]));
     });
@@ -573,6 +573,7 @@
   // Put the numbers of the current list into the cells that are on screen (and into the text that Copy uses).
   function refreshList() {
     var v = RX.listView(S.list);
+    if (listCells.length !== v.rows.length || v.rows.some(function (r, i) { return listCells[i].drug !== r.drug; })) { renderList(); return; }
     v.rows.forEach(function (r, i) {
       if (!listCells[i]) return;
       listCells[i].whole.textContent = r.wholesale;
@@ -630,10 +631,10 @@
   }
 
   function renderDenial() {
-    closePop();
     var out = $('rx-deny-out');
     var r = RX.explainDenial($('rx-deny-text').value);
     out.textContent = '';
+    dropStalePop();
     denyNotes = [];                    // the cards are rebuilt, so their old notes are gone
     if (r.empty) return;
     denialCards(out, r);
@@ -641,9 +642,9 @@
 
   // One group per rejected medicine found on a notice: the medicine, what the notice said, and the explanation of it.
   function renderDenialItems(items, demo) {
-    closePop();
     var out = $('rx-deny-scan-out');
     out.textContent = '';
+    dropStalePop();
     denyNotes = [];
     out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '),
       items.length + (items.length === 1 ? ' rejected medicine.' : ' rejected medicines.')]));
@@ -676,9 +677,9 @@
   // ---------------------------------------------------------------------------------------------------------------
   // Scan a photo (rule 7: on-device model, photo never leaves the device, the person confirms what was read)
   function say(kind, text) {
-    closePop();
     var out = $(KINDS[kind].out);
     out.textContent = '';
+    dropStalePop();
     out.appendChild(el('p', {}, text));
   }
 
@@ -740,6 +741,7 @@
 
   function runScan(kind, source) {
     var k = KINDS[kind];
+    scanCancel(kind);
     if (kind === 'rx' && !S.data) { say(kind, 'The price file is not loaded yet. Wait for it, or press Try again above.'); return; }
     scanClearKind(kind);                             // only this kind: a scan of the other kind keeps running and keeps its results
     var token = scanGen[kind].next();
@@ -763,9 +765,9 @@
 
   // One card per medicine on the prescription: what was read, a list of matching medicines to choose from, and what to do with it.
   function renderScanItems(items, demo) {
-    closePop();
     var out = $('rx-scan-out');
     out.textContent = '';
+    dropStalePop();
     out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '),
       items.length + (items.length === 1 ? ' medicine.' : ' medicines.')]));
     if (demo) out.appendChild(el('p', { className: 'rw-rx-muted' }, 'The on-device model is not available in this browser, so this is the answer printed on the sample, not read by AI. In Chrome with built-in AI, the model reads the picture.'));
