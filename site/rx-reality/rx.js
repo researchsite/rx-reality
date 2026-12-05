@@ -252,6 +252,26 @@
     };
   }
 
+  // Other forms of the same ingredient for the card (T4): at most SIBLING_LIMIT, each priced PER ITS OWN UNIT. A form in another unit is flagged,
+  // because $0.53 / GM and $9.00 / GM can be compared but $0.04 / EA and $0.53 / GM cannot (never compare EA to GM as if equal).
+  function formsView(drugs, drug) {
+    var all = siblings(drugs, drug, Infinity);
+    return {
+      total: all.length,
+      items: all.slice(0, SIBLING_LIMIT).map(function (d) {
+        return { drug: d, name: clean(d.n), perUnit: unitPrice(d.p) + ' / ' + d.u, otherUnit: d.u !== drug.u };
+      })
+    };
+  }
+
+  // The brand-vs-generic callout, built from the card's own numbers; null when there is no lower generic price.
+  function savingLine(model) {
+    var v = model.saving;
+    if (!v) return null;
+    return 'The generic is ' + v.pct + '% lower: ' + v.genericWholesale + ' instead of ' + v.brandWholesale + ' wholesale for ' + model.qty + ' ' + model.unit +
+      ' (' + v.genericPerUnit + ' vs ' + model.perUnit + '). Ask whether the prescription allows a generic.';
+  }
+
   // A designed message for a file that did not load (S5): missing, invalid, offline or anything else.
   function describeLoadError(err, online) {
     var msg = clean(err && err.message);
@@ -271,7 +291,7 @@
     pharmacistScript: pharmacistScript, doctorMessage: doctorMessage,
     validateDrugs: validateDrugs, loadDrugs: loadDrugs,
     typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit,
-    cardModel: cardModel, describeLoadError: describeLoadError
+    cardModel: cardModel, describeLoadError: describeLoadError, formsView: formsView, savingLine: savingLine
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = RX;

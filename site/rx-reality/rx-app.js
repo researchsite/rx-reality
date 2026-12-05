@@ -176,8 +176,31 @@
 
   // Hooks the later tickets fill in (other forms, scripts, links, on-device AI).
   function onReady() {}
-  function onSelect() {}
-  function onCard() {}
+  function onSelect() { renderForms(); }
+  function onCard(m) { renderSaving(m); }
+
+  // Other forms of the same medicine (T4): each in its own unit; picking one selects it and keeps a sensible quantity.
+  function renderForms() {
+    var v = RX.formsView(S.data.drugs, S.drug);
+    var list = $('rx-forms-list');
+    list.textContent = '';
+    $('rx-forms').hidden = !v.total;
+    v.items.forEach(function (f) {
+      var b = el('button', { type: 'button' }, [
+        el('span', {}, f.name),
+        el('span', { className: 'rw-rx-mono' }, f.perUnit + (f.otherUnit ? ' (different unit)' : ''))
+      ]);
+      b.addEventListener('click', function () { select(f.drug); });
+      list.appendChild(el('li', {}, b));
+    });
+    if (v.total > v.items.length) list.appendChild(el('li', { className: 'rw-rx-muted' }, 'Showing ' + v.items.length + ' of ' + v.total + ' forms. Search the full name to see the others.'));
+  }
+
+  function renderSaving(m) {
+    var line = RX.savingLine(m);
+    $('rx-saving').hidden = !line;
+    $('rx-saving').textContent = line || '';
+  }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Controls

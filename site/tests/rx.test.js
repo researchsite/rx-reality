@@ -301,3 +301,49 @@ test('describeLoadError: offline, missing, invalid and other each get plain word
   assert.match(other.title, /could not be loaded/);
   assert.ok(RX.describeLoadError(null, true).text.length > 10);
 });
+
+// ---- T4: other forms and brand-vs-generic --------------------------------------------------------------------------
+
+test('formsView: acyclovir ointment lists the cream and the tablet, each with its own unit', () => {
+  const v = RX.formsView(D, byName('ACYCLOVIR 5% OINTMENT'));
+  assert.equal(v.total, 2);
+  const cream = v.items.find((i) => i.name === 'ACYCLOVIR 5% CREAM');
+  assert.equal(cream.perUnit, '$9.00 / GM');
+  assert.equal(cream.otherUnit, false);
+  const tablet = v.items.find((i) => i.name === 'ACYCLOVIR 800 MG TABLET');
+  assert.equal(tablet.perUnit, '$0.20 / EA');
+  assert.equal(tablet.otherUnit, true, 'EA and GM are never compared as if equal');
+});
+
+test('formsView: no siblings, exactly 8, and 9 (capped at 8 with the true total)', () => {
+  assert.deepEqual(RX.formsView(D, byName('OZEMPIC 0.25-0.5 MG/DOSE PEN')), { total: 0, items: [] });
+  const base = plain('FORMY 1 MG TABLET');
+  const eight = [base].concat(Array.from({ length: 8 }, (_, i) => plain('FORMY F' + i)));
+  const nine = eight.concat([plain('FORMY F8')]);
+  assert.equal(RX.formsView(eight, base).items.length, 8);
+  assert.equal(RX.formsView(eight, base).total, 8);
+  assert.equal(RX.formsView(nine, base).items.length, 8);
+  assert.equal(RX.formsView(nine, base).total, 9);
+});
+
+test('formsView never lists the drug itself and does not match a longer first word', () => {
+  const a = plain('ACYCLOVIR 5% CREAM');
+  const b = plain('ACYCLOVIRX 1 MG TABLET');
+  const v = RX.formsView([a, b], a);
+  assert.equal(v.total, 0);
+});
+
+test('savingLine: brand with a lower generic shows both totals for the same quantity and the percent', () => {
+  const m = RX.cardModel(byName('ELIQUIS 5 MG TABLET'), 60);
+  const line = RX.savingLine(m);
+  assert.match(line, /96% lower/);
+  assert.ok(line.includes(RX.money(0.35 * 60)) && line.includes(RX.money(8.85 * 60)));
+  assert.ok(line.includes('60 EA'));
+});
+
+test('savingLine is null when there is no generic price, or it is equal to or higher than the brand price', () => {
+  assert.equal(RX.savingLine(RX.cardModel(byName('ACYCLOVIR 5% OINTMENT'), 15)), null);
+  assert.equal(RX.savingLine(RX.cardModel(Object.assign(plain('B1'), { t: 'B', gp: 1 }), 30)), null, 'equal');
+  assert.equal(RX.savingLine(RX.cardModel(Object.assign(plain('B2'), { t: 'B', gp: 2 }), 30)), null, 'higher');
+  assert.equal(RX.savingLine(RX.cardModel(Object.assign(plain('B3'), { t: 'B', gp: 0 }), 30)), null, 'zero');
+});
