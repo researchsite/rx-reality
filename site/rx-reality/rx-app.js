@@ -24,6 +24,7 @@
   };
   var loadGen = RX.generation();      // a newer load or Clear makes an older answer stale (rule 8)
   var loadCtl = null;
+  var footerText = null;              // the footer note as written in index.html, kept so a later load can put it back
   var aiGen = RX.generation();        // a newer ask, another drug or reason, or Clear makes an older model answer stale (rule 8)
   var aiCtl = null;
   var AI_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
@@ -58,7 +59,9 @@
     $('rx-asof').textContent = 'CMS NADAC as of ' + RX.clean(data.as_of);
     $('rx-kpi-count').textContent = data.count.toLocaleString('en-US');
     $('rx-sample-badge').hidden = !/^SAMPLE/.test(data.source);
-    if (!$('rx-sample-badge').hidden) $('rx-footer-note').textContent = 'This page is showing SAMPLE data: ' + RX.clean(data.source) + '. These are not real prices.';
+    var note = $('rx-footer-note');
+    if (footerText === null) footerText = note.textContent;
+    note.textContent = $('rx-sample-badge').hidden ? footerText : 'This page is showing SAMPLE data: ' + RX.clean(data.source) + '. These are not real prices.';
     $('rx-layout').hidden = false;
     onReady();
     render();
@@ -123,7 +126,7 @@
   }
 
   function resultCard(d) {
-    var saving = RX.cardModel(d, 1).saving;
+    var pct = RX.genericSavings(d);
     var kids = [
       el('div', { className: 'rw-rx-card-head' }, [
         el('span', { className: 'rw-rx-drug' }, RX.clean(d.n)),
@@ -131,7 +134,7 @@
       ]),
       el('div', { className: 'rw-rx-card-prices' }, [el('span', {}, RX.unitPrice(d.p) + ' / ' + d.u), el('span', { className: 'rw-rx-muted' }, d.otc ? 'OTC' : 'Rx')])
     ];
-    if (saving) kids.push(el('div', { className: 'rw-rx-card-sub' }, 'Generic is ' + saving.pct + '% lower'));
+    if (pct) kids.push(el('div', { className: 'rw-rx-card-sub' }, 'Generic is ' + pct + '% lower'));
     var b = el('button', { type: 'button', className: 'rw-rx-card' + (d === S.drug ? ' is-selected' : ''), 'aria-pressed': d === S.drug ? 'true' : 'false' }, kids);
     b.addEventListener('click', function () { select(d); });
     return b;
@@ -140,6 +143,7 @@
   // ---------------------------------------------------------------------------------------------------------------
   // The price card
   function select(d) {
+    if (d === S.drug) return;           // nothing changed: keep the quantity, the scripts and any reworded message
     var from = S.drug ? S.drug.u : null;
     S.qty = from == null ? RX.unitInfo(d.u).defaultQty : RX.qtyForUnit(S.qty, from, d.u);
     S.drug = d;
@@ -171,7 +175,8 @@
       if (input.value !== '' && Number.isFinite(n) && n >= 1) setQty(n);
     });
     input.addEventListener('change', function () {
-      if (input.value !== '') setQty(input.value);       // an emptied box keeps the quantity that was priced
+      var n = Math.floor(Number(input.value));
+      if (input.value !== '' && Number.isFinite(n) && n >= 1) setQty(n);   // empty, 0, negative or text keeps the quantity that was priced
       input.value = String(S.qty);
       updateCard();
     });

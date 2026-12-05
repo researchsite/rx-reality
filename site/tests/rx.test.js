@@ -558,3 +558,14 @@ test('unitPrice never shows a real positive price as $0.00', () => {
   assert.equal(RX.unitPrice(0.00001), '$0.00001');
   assert.equal(RX.unitPrice(0.000005), '$0.00001');
 });
+
+test('handoff: a drug whose first word has no letters or digits gets no GoodRx link (not the home page)', () => {
+  assert.equal(RX.handoff(plain('(()) 5% BAG'), 'prior-auth', '').goodRx, null);
+  assert.equal(RX.handoff(plain('+ ODD'), 'prior-auth', '').goodRx, null);
+  assert.ok(RX.handoff(plain('DEXTROSE 5% BAG'), 'prior-auth', '').goodRx);
+});
+
+test('aiReplyOk: a cost word next to weeks of refills is not a price', () => {
+  const d = byName('LISINOPRIL 10 MG TABLET');
+  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], my cost for LISINOPRIL 10 MG TABLET over 2 weeks of refills is a worry, could we talk?', d).ok, true);
+});

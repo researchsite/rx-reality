@@ -290,7 +290,7 @@
     var name = clean(doctorName).slice(0, DOCTOR_NAME_MAX);
     return {
       reason: key,
-      goodRx: safeUrl(goodRxUrl(drug)),
+      goodRx: goodRxSlug(drug) ? safeUrl(goodRxUrl(drug)) : null,   // no usable first word: no link, never the GoodRx home page
       costPlus: safeUrl(COST_PLUS_URL),
       pharm: pharmacistScript(key, drug),
       doc: doctorMessage(key, drug, name)
@@ -315,7 +315,7 @@
   var AI_REPLY_MIN = 20;
   var NAME_SLOT = '[NAME]';
   // A currency sign or word, a percentage, cents, an amount like 5.00, or a cost word followed by a number.
-  var PRICE_WORDS = /[$\u20ac\u00a3%]|\busd\b|\bdollars?\b|\bbucks?\b|\bcents?\b|\bpercent(?:age)?\b|\d+\.\d{2}\b|\b(?:cost|costs|costing|price|priced|pay|paying|charge|charged)\b[^.]{0,20}?\b\d+\b(?!\s*(?:tablets?|capsules?|pills?|units?|mg|ml|gm|grams?|days?|doses?|refills?|months?\b))/;
+  var PRICE_WORDS = /[$\u20ac\u00a3%]|\busd\b|\bdollars?\b|\bbucks?\b|\bcents?\b|\bpercent(?:age)?\b|\d+\.\d{2}\b|\b(?:cost|costs|costing|price|priced|pay|paying|charge|charged)\b[^.]{0,20}?\b\d+\b(?!\s*(?:tablets?|capsules?|pills?|units?|mg|ml|gm|grams?|days?|doses?|refills?|months?|weeks?\b))/;
 
   // Like clean(), but keeps line breaks (a message has paragraphs); at most one blank line in a row.
   function cleanBlock(text) {

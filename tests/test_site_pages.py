@@ -144,3 +144,9 @@ def test_the_javascript_tests_pass() -> None:
     """The same run as the CI step, so one `uv run pytest -q` covers the page code too."""
     result = subprocess.run(["node", "--test", "site/tests/rx.test.js"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False)
     assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+
+
+def test_the_quantity_box_keeps_the_priced_quantity_for_empty_zero_negative_and_text() -> None:
+    """The change handler only re-prices for a whole number of at least 1 (hand-checked in the browser; this pins the guard in the code)."""
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "Number.isFinite(n) && n >= 1) setQty(n)" in app
