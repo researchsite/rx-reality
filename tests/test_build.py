@@ -3,12 +3,16 @@
 import csv
 import gzip
 import json
+import os
 import statistics
+import threading
+import time
 from pathlib import Path
 
 import pytest
 from helpers import HEADER, csv_text, many_drugs, row, write_csv
 
+from rxreality import build as build_module
 from rxreality.build import (
     MAX_SKIPPED_SHARE,
     MIN_DRUGS,
@@ -16,6 +20,7 @@ from rxreality.build import (
     aggregate_with_stats,
     build_data,
     build_data_with_stats,
+    build_nadac,
     parse_as_of,
     parse_price,
     read_newest_week,
@@ -36,10 +41,10 @@ def agg(rows: list[list[str]]) -> list[dict[str, object]]:
 
 
 def test_dates_are_compared_as_dates_not_strings(tmp_path: Path) -> None:
-    # as strings "02/04/2026" > "11/30/2026" is False, but as strings "12/..." vs "02/..." would lie across years
-    p = write_csv(tmp_path / "a.csv", [row(as_of="02/04/2026"), row(as_of="11/30/2026", price="2.0"), row(as_of="03/01/2025", price="3.0")])
+    # across a year boundary a string compare is wrong: "12/30/2025" > "01/07/2026" as text, but January 2026 is the newer week
+    p = write_csv(tmp_path / "a.csv", [row(as_of="12/30/2025", price="1.0"), row(as_of="01/07/2026", price="2.0"), row(as_of="11/05/2025", price="3.0")])
     day, rows = read_newest_week(p)
-    assert day.isoformat() == "2026-11-30"
+    assert day.isoformat() == "2026-01-07"
     assert [r["NADAC Per Unit"] for r in rows] == ["2.0"]
 
 
@@ -346,3 +351,96 @@ def test_a_failed_replace_with_a_failed_cleanup_is_still_a_build_error(tmp_path:
     with pytest.raises(BuildError, match="could not write"):
         write_atomic(out, "{}")
     assert not out.exists()
+
+
+def test_a_stray_character_after_a_closing_quote_is_a_malformed_file_not_a_price(tmp_path: Path) -> None:
+    """The default csv reader turns "0.1"9 into 0.19; strict mode raises. With 1,000 good drugs that value used to pass and replace the file."""
+    good = csv_text(many_drugs(1000)).splitlines()
+    bad = good[:-1] + [good[-1].replace(",1.00000,", ',"0.1"9,', 1)]
+    assert bad[-1] != good[-1]
+    p = tmp_path / "quote.csv"
+    p.write_text("\n".join(bad) + "\n", encoding="utf-8")
+    with pytest.raises(BuildError, match="malformed"):
+        build_data(p)
+
+
+def test_a_malformed_quote_leaves_the_existing_output_untouched(tmp_path: Path) -> None:
+    out = tmp_path / "drugs.json"
+    out.write_text("OLD", encoding="utf-8")
+    good = csv_text(many_drugs(1000)).splitlines()
+    p = tmp_path / "quote.csv"
+    p.write_text("\n".join(good[:-1] + [good[-1].replace(",1.00000,", ',"0.1"9,', 1)]) + "\n", encoding="utf-8")
+    with pytest.raises(BuildError):
+        build_nadac(out, p)
+    assert out.read_text(encoding="utf-8") == "OLD"
+    assert not out.with_name("drugs.json.lock").exists(), "the lock is released after a failure"
+
+
+def _two_snapshots(tmp_path: Path) -> tuple[Path, Path]:
+    return (write_csv(tmp_path / "old.csv", many_drugs(1000, as_of="12/02/2026")), write_csv(tmp_path / "new.csv", many_drugs(1000, as_of="12/09/2026")))
+
+
+def test_an_older_snapshot_paused_after_its_check_cannot_roll_back_a_newer_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Interleaving: the older build passes its stale check, pauses, the newer one writes, the older one wakes. Without the lock the older file wins."""
+    out = tmp_path / "drugs.json"
+    older, newer = _two_snapshots(tmp_path)
+    real_write = build_module.write_atomic
+    paused = threading.Event()
+
+    def slow_first_write(path: Path, text: str) -> None:
+        if not paused.is_set():
+            paused.set()
+            time.sleep(0.5)                      # the first writer to arrive stalls here, after its stale check
+        real_write(path, text)
+
+    monkeypatch.setattr(build_module, "write_atomic", slow_first_write)
+    errors: list[str] = []
+
+    def run(path: Path) -> None:
+        try:
+            build_nadac(out, path)
+        except BuildError as e:
+            errors.append(str(e))
+
+    first = threading.Thread(target=run, args=(older,))
+    first.start()
+    paused.wait(5)
+    second = threading.Thread(target=run, args=(newer,))
+    second.start()
+    first.join(20)
+    second.join(20)
+    assert json.loads(out.read_text(encoding="utf-8"))["as_of"] == "2026-12-09"
+    assert errors == []
+    assert not out.with_name("drugs.json.lock").exists()
+
+
+def test_the_newer_snapshot_first_then_the_older_is_refused(tmp_path: Path) -> None:
+    out = tmp_path / "drugs.json"
+    older, newer = _two_snapshots(tmp_path)
+    build_nadac(out, newer)
+    with pytest.raises(BuildError, match="older"):
+        build_nadac(out, older)
+    assert json.loads(out.read_text(encoding="utf-8"))["as_of"] == "2026-12-09"
+
+
+def test_a_build_waits_for_a_lock_and_gives_up_with_a_clear_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    out = tmp_path / "drugs.json"
+    older, _ = _two_snapshots(tmp_path)
+    lock = out.with_name("drugs.json.lock")
+    lock.write_text("1", encoding="utf-8")
+    monkeypatch.setattr(build_module, "LOCK_WAIT_SECONDS", 0.2)
+    with pytest.raises(BuildError, match="another build is writing"):
+        build_nadac(out, older)
+    assert lock.exists(), "a lock that is not ours is never deleted while it is fresh"
+    assert not out.exists()
+
+
+def test_a_stale_lock_from_a_dead_build_is_removed(tmp_path: Path) -> None:
+    out = tmp_path / "drugs.json"
+    older, _ = _two_snapshots(tmp_path)
+    lock = out.with_name("drugs.json.lock")
+    lock.write_text("999999", encoding="utf-8")
+    long_ago = time.time() - build_module.LOCK_STALE_SECONDS - 60
+    os.utime(lock, (long_ago, long_ago))
+    build_nadac(out, older)
+    assert out.is_file() and not lock.exists()
