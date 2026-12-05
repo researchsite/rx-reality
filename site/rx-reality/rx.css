@@ -209,3 +209,7 @@
 .rw-rx-faq dl { margin: 0; }
 .rw-rx-faq dt { margin-top: 0.8rem; font-weight: 700; }
 .rw-rx-faq dd { margin: 0.2rem 0 0; font-size: 0.9rem; color: var(--rw-text-muted); }
+
+/* An amount the page made up (a prescription with no unit). It must never look like a printed or typed number. */
+.rw-rx-assumed { margin: 0.4rem 0; padding: 0.5rem 0.75rem; border: 2px dashed var(--rw-orange); border-radius: var(--rw-r); background: var(--rw-orange-light); color: var(--rw-text); font-size: 0.85rem; font-weight: 600; }
+.rw-rx-assumed strong { color: var(--rw-orange-hover); text-transform: uppercase; letter-spacing: 0.03em; }

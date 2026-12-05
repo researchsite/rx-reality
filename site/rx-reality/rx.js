@@ -705,10 +705,20 @@
     return !!word && String(name).toLowerCase().indexOf(word) !== -1;
   }
 
+  var ASSUME_BULK_MIN = 5;     // below this a bare number for a gram or millilitre medicine is not assumed
+
   function scanQuantity(drug, scan) {
     if (scan.quantity === null || scan.quantity === undefined) return { qty: null, note: 'The prescription gave no quantity, so set it yourself.' };
     var kind = unitKind(scan.quantityUnit);
-    if (kind === 'unknown') return { qty: null, note: 'The prescription gave ' + scan.quantity + ' without saying what it counts (tablets, grams, a tube?). Type the real amount in ' + unitInfo(drug.u).label + ' yourself.' };
+    if (kind === 'unknown') {
+      // No unit is printed. The default is that the number counts the medicine's own unit (tablets for a tablet, grams for a cream), and the
+      // answer is FLAGGED so the page can say in words that it is made up. Exception: for a cream, ointment, liquid or pen a small bare number
+      // (under ASSUME_BULK_MIN) is far more likely a tube or a pen than 1 gram or 1 mL, so that case asks instead of guessing.
+      if (drug.u !== 'EA' && scan.quantity < ASSUME_BULK_MIN) {
+        return { qty: null, note: 'The prescription gave ' + scan.quantity + ' without saying what it counts. For a cream, liquid or pen a small number like that is usually a tube or a pen, so we did not guess. Type the real amount in ' + unitInfo(drug.u).label + ' yourself.' };
+      }
+      return { qty: scan.quantity, assumed: true, note: 'ASSUMED: no unit is printed next to ' + scan.quantity + ', so we assumed ' + scan.quantity + ' ' + unitInfo(drug.u).label + '. That is our guess, not something on your prescription. Check it, and change the number if it is wrong.' };
+    }
     var fits = drug.u === 'EA' ? (kind === 'count' || (kind === 'device' && deviceInName(scan.quantityUnit, drug.n))) : drug.u === 'GM' ? kind === 'gram' : kind === 'ml';
     if (fits) return { qty: scan.quantity, note: '' };
     var per = drug.u === 'EA' ? 'piece (tablet, capsule, patch or one device)' : drug.u === 'GM' ? 'gram' : 'millilitre';
@@ -773,6 +783,7 @@
     'deductible': { label: 'Deductible', plain: 'The amount you must pay yourself each year before your insurance starts paying.' },
     'tier': { label: 'Tier', plain: 'Plans sort medicines into price levels. Higher tiers cost you more. Generics are usually on the lowest tier.' },
     'reject-code': { label: 'Reject code', plain: 'A short number the insurance computer sends back to the pharmacy to say why it did not pay, for example 75. The pharmacist can read it to you.' },
+    'assumed': { label: 'Assumed amount', plain: 'Your prescription gave a number but not what it counts (tablets? grams? a tube?). So we guessed it counts the medicine\'s own unit. That guess is ours, not your doctor\'s instruction. Check it against the label, and change the number if it is wrong.' },
     'safety-check': { label: 'Safety check (DUR)', plain: 'A check the pharmacy computer runs for problems such as two medicines that clash. It is not about money.' }
   };
 
@@ -820,16 +831,18 @@
   // --- "My list": several medicines priced together, kept only in memory ------------------------------------------------------------
   // Each row is priced with the one formula; the totals add the rows' rounded cents, so the numbers shown always add up.
   var LIST_MAX = 20;
-  function listAdd(list, drug, qty) {
+  // opts.assumed: the amount was made up by the page (a prescription with no unit), not typed or printed. It stays marked until a person changes it.
+  function listAdd(list, drug, qty, opts) {
     var q = cleanQty(qty, drug.u);
+    var assumed = !!(opts && opts.assumed);
     var i = list.findIndex(function (x) { return x.drug === drug; });
-    if (i !== -1) return { list: list.map(function (x, j) { return j === i ? { drug: drug, qty: q } : x; }), result: 'updated' };
+    if (i !== -1) return { list: list.map(function (x, j) { return j === i ? { drug: drug, qty: q, assumed: assumed } : x; }), result: 'updated' };
     if (list.length >= LIST_MAX) return { list: list, result: 'full' };
-    return { list: list.concat([{ drug: drug, qty: q }]), result: 'added' };
+    return { list: list.concat([{ drug: drug, qty: q, assumed: assumed }]), result: 'added' };
   }
   function listRemove(list, drug) { return list.filter(function (x) { return x.drug !== drug; }); }
   function listSetQty(list, drug, qty) {
-    return list.map(function (x) { return x.drug === drug ? { drug: drug, qty: cleanQty(qty, drug.u) } : x; });
+    return list.map(function (x) { return x.drug === drug ? { drug: drug, qty: cleanQty(qty, drug.u), assumed: false } : x; });   // a person typed it: no longer assumed
   }
   function listView(list) {
     var wholesale = 0, fair = 0;
@@ -838,18 +851,18 @@
       var w = toCents(p.wholesale), f = toCents(p.fairCash);
       wholesale += w;
       fair += f;
-      return { drug: x.drug, name: clean(x.drug.n), qty: x.qty, unit: x.drug.u, unitLabel: unitInfo(x.drug.u).label, perUnit: unitPrice(x.drug.p) + ' / ' + x.drug.u, wholesale: centsText(w), fairCash: centsText(f) };
+      return { drug: x.drug, name: clean(x.drug.n), qty: x.qty, assumed: !!x.assumed, unit: x.drug.u, unitLabel: unitInfo(x.drug.u).label, perUnit: unitPrice(x.drug.p) + ' / ' + x.drug.u, wholesale: centsText(w), fairCash: centsText(f) };
     });
-    return { rows: rows, count: rows.length, wholesale: centsText(wholesale), fairCash: centsText(fair), full: rows.length >= LIST_MAX };
+    return { rows: rows, count: rows.length, assumedCount: rows.filter(function (r) { return r.assumed; }).length, wholesale: centsText(wholesale), fairCash: centsText(fair), full: rows.length >= LIST_MAX };
   }
   // The text of the Copy button, built from the same view the page draws (rule 9).
   function listText(view, asOf, source) {
     var sample = /^SAMPLE/.test(String(source || ''));
-    var lines = view.rows.map(function (r) { return '- ' + r.name + ', ' + r.qty + ' ' + r.unit + ': wholesale ' + r.wholesale + ', fair cash ' + r.fairCash; });
+    var lines = view.rows.map(function (r) { return '- ' + r.name + ', ' + r.qty + ' ' + r.unit + (r.assumed ? ' (ASSUMED amount: not printed on the prescription)' : '') + ': wholesale ' + r.wholesale + ', fair cash ' + r.fairCash; });
     return (sample ? ['SAMPLE DATA: these are illustrative numbers, not real prices.'] : []).concat(['My medicine list (' + (sample ? 'sample file' : 'CMS NADAC') + (asOf ? ' as of ' + clean(asOf) : '') + ')'], lines, [
       'Total wholesale ' + view.wholesale + ', total fair cash target ' + view.fairCash + ' (each fill includes the $' + DISPENSING_FEE.toFixed(0) + ' dispensing fee).',
       'Wholesale is what pharmacies pay on average, not a retail price.'
-    ]).join('\n');
+    ], view.assumedCount ? [view.assumedCount + (view.assumedCount === 1 ? ' amount is' : ' amounts are') + ' marked ASSUMED: the prescription did not say what its number counts. Check them before relying on the totals.'] : []).join('\n');
   }
 
   // --- Tools for the visitor's own agent (WebMCP) -----------------------------------------------------------------------------
@@ -1058,18 +1071,18 @@
             var d = m.matches[0], q = scanQuantity(d, item);
             line.medicine = clean(d.n);
             if (!q.qty) return Object.assign(line, { status: 'needs_quantity', note: q.note, per_unit_text: unitPrice(d.p) + ' / ' + d.u });
-            priced.push({ drug: d, qty: q.qty });
-            return Object.assign(line, { status: 'priced' }, priceOf(d, q.qty, data.as_of, data.source));
+            priced.push({ drug: d, qty: q.qty, assumed: !!q.assumed });
+            return Object.assign(line, { status: 'priced' }, q.assumed ? { quantity_assumed: true, assumption_note: q.note } : {}, priceOf(d, q.qty, data.as_of, data.source));
           });
           var view = listView(priced);
           var counts = lines.reduce(function (c, l) { c[l.status] = (c[l.status] || 0) + 1; return c; }, {});
           var ignored = input.length - considered.length;
           var partial = view.count < input.length;
           return { as_of: data.as_of, lines: lines, counts: counts, lines_given: input.length, lines_ignored_over_limit: ignored,
-            totals_for_priced_lines: { count: view.count, wholesale: view.wholesale, fair_cash: view.fairCash, partial: partial },
-            message: lines.map(function (l) { return '- ' + (l.medicine || l.read_as || 'line ' + l.line) + ': ' + (l.status === 'priced' ? l.quantity + ' ' + l.unit + ', pharmacy pays ' + l.wholesale_total + ', fair cash ' + l.fair_cash_total : l.status + ' (' + l.note + ')'); }).join('\n') +
+            totals_for_priced_lines: { count: view.count, wholesale: view.wholesale, fair_cash: view.fairCash, partial: partial, includes_assumed_quantities: view.assumedCount > 0 },
+            message: lines.map(function (l) { return '- ' + (l.medicine || l.read_as || 'line ' + l.line) + ': ' + (l.status === 'priced' ? l.quantity + ' ' + l.unit + (l.quantity_assumed ? ' [ASSUMED: no unit was given, we guessed this counts ' + l.unit_label + ']' : '') + ', pharmacy pays ' + l.wholesale_total + ', fair cash ' + l.fair_cash_total : l.status + ' (' + l.note + ')'); }).join('\n') +
               (ignored ? '\n' + ignored + ' more line' + (ignored === 1 ? ' was' : 's were') + ' ignored: at most ' + AGENT_PRESCRIPTION_MAX + ' per call.' : '') +
-              (view.count ? '\nTotal for ' + view.count + ' of ' + input.length + ' line' + (input.length === 1 ? '' : 's') + (partial ? ' (PARTIAL: the other lines are not priced yet)' : '') + ': wholesale ' + view.wholesale + ', fair cash ' + view.fairCash + '.' : '') };
+              (view.count ? '\nTotal for ' + view.count + ' of ' + input.length + ' line' + (input.length === 1 ? '' : 's') + (partial ? ' (PARTIAL: the other lines are not priced yet)' : '') + (view.assumedCount ? ' (includes ' + view.assumedCount + ' ASSUMED amount' + (view.assumedCount === 1 ? '' : 's') + ')' : '') + ': wholesale ' + view.wholesale + ', fair cash ' + view.fairCash + '.' : '') };
         })
       },
       {
@@ -1099,7 +1112,7 @@
             }
           }
           var v = listView(list);
-          return { action: action, as_of: data.as_of, count: v.count, items: v.rows.map(function (r) { return { medicine: r.name, quantity: r.qty, unit: r.unit, wholesale: r.wholesale, fair_cash: r.fairCash }; }),
+          return { action: action, as_of: data.as_of, count: v.count, items: v.rows.map(function (r) { return { medicine: r.name, quantity: r.qty, quantity_assumed: r.assumed, unit: r.unit, wholesale: r.wholesale, fair_cash: r.fairCash }; }),
             totals: { wholesale: v.wholesale, fair_cash: v.fairCash, note: 'Each medicine includes its own $' + DISPENSING_FEE.toFixed(2) + ' dispensing fee.' },
             message: (note ? note + '\n' : '') + (v.count ? listText(v, data.as_of, data.source) : 'The list is empty.') };
         })
@@ -1170,7 +1183,7 @@
     typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit, parseQty: parseQty,
     cardModel: cardModel, describeLoadError: describeLoadError, formsView: formsView, savingLine: savingLine,
     costPlusTerm: costPlusTerm, DENIALS: DENIALS, DENIAL_EXAMPLES: DENIAL_EXAMPLES, explainDenial: explainDenial,
-    scanQuantity: scanQuantity, unitKind: unitKind, SCAN_SCHEMA: SCAN_SCHEMA, SCAN_ITEMS_MAX: SCAN_ITEMS_MAX,
+    scanQuantity: scanQuantity, unitKind: unitKind, ASSUME_BULK_MIN: ASSUME_BULK_MIN, SCAN_SCHEMA: SCAN_SCHEMA, SCAN_ITEMS_MAX: SCAN_ITEMS_MAX,
     DENIAL_SCAN_SCHEMA: DENIAL_SCAN_SCHEMA, SAMPLE_REJECTIONS: SAMPLE_REJECTIONS, denialScanPrompt: denialScanPrompt, parseDenialScan: parseDenialScan,
     MARGIN_PERCENT: MARGIN_PERCENT, FORMULA_SHORT: FORMULA_SHORT, GLOSSARY: GLOSSARY, KIND_TERM: KIND_TERM, UNIT_TERM: UNIT_TERM, termHelp: termHelp, TAB_IDS: TAB_IDS, parseMode: parseMode, isModeHash: isModeHash, buildHash: buildHash,
     LIST_MAX: LIST_MAX, listAdd: listAdd, listRemove: listRemove, listSetQty: listSetQty, listView: listView, listText: listText, SAMPLE_SCAN: SAMPLE_SCAN, scanPrompt: scanPrompt, parseScan: parseScan, matchScan: matchScan, scanWords: scanWords,

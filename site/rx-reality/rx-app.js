@@ -21,6 +21,8 @@
     filters: { type: 'all', unit: 'all' },
     drug: null,                       // the selected row of S.data.drugs
     qty: 0,
+    qtyAssumed: false,                // the amount on the price card was made up by the page (a prescription with no unit), not typed or printed
+    qtyAssumedNote: '',
     list: [],                         // My list: [{drug, qty}], in memory only
     reason: RX.DEFAULT_REASON,
     aiRaw: '',                        // the model's answer with [NAME] still in it, so the doctor's name can change after
@@ -280,7 +282,8 @@
   function select(d) {
     if (d === S.drug) { focusDetail(); return; }
     copyEpoch += 1;                                 // another medicine: an older Copy answer is about the old text
-    cpAttempt += 1;   // nothing changed: keep the quantity, the scripts and any reworded message
+    cpAttempt += 1;
+    S.qtyAssumed = false;   // nothing changed: keep the quantity, the scripts and any reworded message
     var from = S.drug ? S.drug.u : null;
     S.qty = from == null ? RX.unitInfo(d.u).defaultQty : RX.qtyForUnit(S.qty, from, d.u);
     S.drug = d;
@@ -327,9 +330,10 @@
     box.appendChild(el('span', { className: 'rw-rx-qty-hint', id: 'rx-qty-hint' }, ''));
   }
 
-  function setQty(v) {
+  function setQty(v, keepAssumed) {
     var before = S.qty;
     S.qty = RX.cleanQty(v, S.drug.u);
+    if (!keepAssumed) S.qtyAssumed = false;                      // a person chose this number
     if (S.qty !== before) aiReset();         // the model was asked about the old quantity (rule 9)
     updateCard();
   }
@@ -350,7 +354,10 @@
     var hint = $('rx-qty-hint');
     var typed = $('rx-qty-custom');
     var range = 'Whole numbers, 1 to ' + RX.MAX_QTY.toLocaleString('en-US');
-    if (hint) hint.textContent = typed && typed.value !== '' && Number(typed.value) !== m.qty ? 'Priced for ' + m.qty + '. ' + range : range;
+    if (hint) {
+      hint.textContent = S.qtyAssumed ? S.qtyAssumedNote : typed && typed.value !== '' && Number(typed.value) !== m.qty ? 'Priced for ' + m.qty + '. ' + range : range;
+      hint.classList.toggle('rw-rx-assumed', S.qtyAssumed);          // an amount the page made up is shown as made up
+    }
     renderSaving(m);
     dropStalePop();
   }
@@ -541,8 +548,8 @@
 
   // ---------------------------------------------------------------------------------------------------------------
   // My list: several medicines priced together (in memory only)
-  function addToList(drug, qty) {
-    var r = RX.listAdd(S.list, drug, qty);
+  function addToList(drug, qty, assumed) {
+    var r = RX.listAdd(S.list, drug, qty, { assumed: !!assumed });
     S.list = r.list;
     renderList();
     return r.result;
@@ -571,7 +578,9 @@
       qty.value = String(r.qty);
       var whole = el('div', {}, '');
       var fair = el('div', {}, '');
-      listCells.push({ drug: r.drug, whole: whole, fair: fair });
+      var badge = el('div', { className: 'rw-rx-assumed' }, ['ASSUMED amount: not on your prescription ', termButton('assumed')]);
+      badge.hidden = !r.assumed;
+      listCells.push({ drug: r.drug, whole: whole, fair: fair, badge: badge });
       qty.addEventListener('change', function () {
         var n = RX.parseQty(qty.value);
         if (n !== null) S.list = RX.listSetQty(S.list, r.drug, n);
@@ -584,7 +593,8 @@
       var open = el('button', { type: 'button', className: 'rw-rx-link-btn' }, 'See price and what to say');
       open.addEventListener('click', function () { showTab('price', true); select(r.drug); var cur = S.list.filter(function (x) { return x.drug === r.drug; })[0]; setQty(cur ? cur.qty : r.qty); var box = $('rx-qty-custom'); if (box) box.value = String(S.qty); });
       out.appendChild(el('div', { className: 'rw-rx-list-row' }, [
-        el('div', {}, [el('div', { className: 'rw-rx-list-name' }, r.name), el('div', { className: 'rw-rx-qty-hint' }, r.perUnit), open]),
+        el('div', {}, [el('div', { className: 'rw-rx-list-name' }, r.name), el('div', { className: 'rw-rx-qty-hint' }, r.perUnit),
+          badge, open]),
         el('label', {}, [el('span', { className: 'rw-rx-qty-hint' }, 'Quantity'), qty]),
         el('div', { className: 'rw-rx-list-money' }, [el('div', { className: 'rw-rx-qty-hint' }, 'Wholesale'), whole]),
         el('div', { className: 'rw-rx-list-money' }, [el('div', { className: 'rw-rx-qty-hint' }, 'Fair cash'), fair]),
@@ -593,12 +603,14 @@
     });
     var totalWhole = el('div', { className: 'rw-rx-cell-val' }, '');
     var totalFair = el('div', { className: 'rw-rx-cell-val' }, '');
-    listTotals = { whole: totalWhole, fair: totalFair };
+    var assumedBox = el('div', { className: 'rw-rx-assumed' }, '');
+    listTotals = { whole: totalWhole, fair: totalFair, assumed: assumedBox };
     out.appendChild(el('div', { className: 'rw-rx-list-total' }, [
       el('div', { className: 'rw-rx-cell' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Total the pharmacy pays ', termButton('wholesale')]), totalWhole]),
       el('div', { className: 'rw-rx-cell is-main' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Total fair cash target ', termButton('fair-cash')]), totalFair,
         el('div', { className: 'rw-rx-cell-note' }, 'Each medicine includes its own $' + RX.DISPENSING_FEE.toFixed(0) + ' dispensing fee.')])
     ]));
+    out.appendChild(assumedBox);
     if (v.full) out.appendChild(el('p', { className: 'rw-rx-qty-hint' }, 'The list is full (' + RX.LIST_MAX + ' medicines). Remove one to add another.'));
     refreshList();
   }
@@ -611,8 +623,14 @@
       if (!listCells[i]) return;
       listCells[i].whole.textContent = r.wholesale;
       listCells[i].fair.textContent = r.fairCash;
+      listCells[i].badge.hidden = !r.assumed;                    // a number a person typed is no longer marked made up
     });
-    if (listTotals) { listTotals.whole.textContent = v.wholesale; listTotals.fair.textContent = v.fairCash; }
+    if (listTotals) {
+      listTotals.whole.textContent = v.wholesale;
+      listTotals.fair.textContent = v.fairCash;
+      listTotals.assumed.hidden = !v.assumedCount;
+      listTotals.assumed.textContent = v.assumedCount ? v.assumedCount + (v.assumedCount === 1 ? ' amount is' : ' amounts are') + ' ASSUMED: the prescription did not say what its number counts, so these totals rest on a guess. Check ' + (v.assumedCount === 1 ? 'it' : 'them') + ' and change the number if it is wrong.' : '';
+    }
     $('rx-list-count').textContent = String(v.count);
     show('rx-list-text', RX.listText(v, S.data ? S.data.as_of : '', S.data ? S.data.source : ''));
     resetCopyButtons();
@@ -632,7 +650,7 @@
   });
   $('rx-add-list').addEventListener('click', function () {
     if (!S.drug) return;
-    var result = addToList(S.drug, S.qty);
+    var result = addToList(S.drug, S.qty, S.qtyAssumed);
     $('rx-add-note').textContent = result === 'full' ? 'Your list is full (' + RX.LIST_MAX + ' medicines). Remove one first.'
       : (result === 'updated' ? 'Updated the quantity on your list.' : 'Added to your list.') + ' It now has ' + S.list.length + (S.list.length === 1 ? ' medicine.' : ' medicines.') + ' See the "My list" tab.';
   });
@@ -875,6 +893,8 @@
 
     // The price, right here: the quantity comes from the prescription when it fits the price unit, otherwise the person types it in this box.
     var qtyBox = el('input', { type: 'number', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'aria-label': 'Quantity for ' + said });
+    var assumedNow = false;                          // the number in the box was made up by the page (no unit on the prescription)
+    var assumedNote = '';
     var qtyLabel = el('span', { className: 'rw-rx-qty-hint' }, '');
     var price = el('div', { className: 'rw-rx-item-price', 'aria-live': 'polite' });
     var note = el('p', { className: 'rw-rx-copy-status' }, '');
@@ -893,6 +913,7 @@
         return;
       }
       var cm = RX.cardModel(d, q, S.data.as_of);
+      if (assumedNow) price.appendChild(el('div', { className: 'rw-rx-assumed' }, [el('strong', {}, 'ASSUMED amount. '), 'The price below uses ' + cm.qty + ' ' + cm.unitLabel + ', which we guessed because the prescription gave no unit. ', termButton('assumed')]));
       price.appendChild(el('div', { className: 'rw-rx-calc' }, [
         el('div', { className: 'rw-rx-cell' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['The pharmacy pays ', termButton('wholesale')]), el('div', { className: 'rw-rx-cell-val' }, cm.wholesale)]),
         el('div', { className: 'rw-rx-cell is-main' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Fair cash target ', termButton('fair-cash')]), el('div', { className: 'rw-rx-cell-val' }, cm.fairCash)])
@@ -902,14 +923,17 @@
       if (saving) price.appendChild(el('div', { className: 'rw-rx-callout rw-rx-callout--saving' }, saving));
     }
     function useScanQuantity() {                    // after a new pick: the prescription's quantity if it fits this medicine, else empty and say why
-      if (!chosen()) { qtyBox.value = ''; note.textContent = ''; drawPrice(); return; }
+      if (!chosen()) { assumedNow = false; qtyBox.value = ''; note.textContent = ''; drawPrice(); return; }
       var t = RX.scanQuantity(chosen(), scan);
+      assumedNow = !!(t.qty && t.assumed);
+      assumedNote = assumedNow ? t.note : '';
       qtyBox.value = t.qty ? String(t.qty) : '';
-      note.textContent = t.qty ? '' : t.note;
+      note.textContent = t.qty && !assumedNow ? '' : t.note;      // an assumed amount keeps its explanation on screen
+      note.className = assumedNow ? 'rw-rx-assumed' : 'rw-rx-copy-status';
       drawPrice();
     }
     selectBox.addEventListener('change', useScanQuantity);
-    qtyBox.addEventListener('input', function () { note.textContent = ''; drawPrice(); });
+    qtyBox.addEventListener('input', function () { assumedNow = false; note.className = 'rw-rx-copy-status'; note.textContent = ''; drawPrice(); });   // a person typed it: no longer assumed
     var qtyRow = el('label', { className: 'rw-rx-item-qty' }, [qtyLabel, qtyBox]);
     card.appendChild(qtyRow);
     card.appendChild(price);
@@ -921,15 +945,16 @@
       if (!chosen()) { note.textContent = 'Pick the matching medicine first.'; return 'ask'; }
       var q = qtyNow();
       if (!q) { note.textContent = 'Type the quantity first.'; return 'ask'; }
-      var result = addToList(chosen(), q);
-      note.textContent = result === 'full' ? 'Your list is full (' + RX.LIST_MAX + ' medicines).' : result === 'updated' ? 'Updated on your list (this quantity replaced the earlier one).' : 'Added to your list.';
+      var result = addToList(chosen(), q, assumedNow);
+      note.className = assumedNow ? 'rw-rx-assumed' : 'rw-rx-copy-status';
+      note.textContent = result === 'full' ? 'Your list is full (' + RX.LIST_MAX + ' medicines).' : (result === 'updated' ? 'Updated on your list (this quantity replaced the earlier one).' : 'Added to your list.') + (assumedNow ? ' It is marked ASSUMED there too.' : '');
       return result;
     }
     add.addEventListener('click', tryAdd);
     open.addEventListener('click', function () {
       if (!chosen()) { note.textContent = 'Pick the matching medicine first.'; return; }
       if (!qtyNow()) { note.textContent = 'Type the quantity first: the price card uses it.'; return; }   // never open a card with a default or an old quantity
-      selectWith(chosen(), { qty: qtyNow(), note: '' });
+      selectWith(chosen(), { qty: qtyNow(), note: assumedNow ? assumedNote : '', assumed: assumedNow });
     });
     actions.appendChild(add);
     actions.appendChild(open);
@@ -945,12 +970,15 @@
     showTab('price', true);
     select(d);
     if (q.qty) {
-      setQty(q.qty);
+      setQty(q.qty, true);
       var box = $('rx-qty-custom');
       if (box) box.value = String(S.qty);
     }
+    S.qtyAssumed = !!(q.qty && q.assumed);
+    S.qtyAssumedNote = S.qtyAssumed ? q.note : '';
     var hint = $('rx-qty-hint');
-    if (hint && q.note) hint.textContent = q.note;
+    if (S.qtyAssumed) updateCard();
+    else if (hint && q.note) hint.textContent = q.note;
   }
 
   // ---------------------------------------------------------------------------------------------------------------

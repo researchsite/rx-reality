@@ -319,3 +319,19 @@ def test_the_webmcp_file_never_throws_out_of_call_and_reports_real_registration_
     assert "dataset.rwNavInit === '1') return;" in text, "when the nav script registered the tools, a second try would only collide with it"
     assert "r.catch(function (e) { warn(t.name, e); })" in text and "console.warn" in text
 
+
+def test_an_assumed_amount_is_badged_explained_carried_to_the_list_and_cleared_when_a_person_types() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "el('strong', {}, 'ASSUMED amount. ')" in app                                       # the price block of a scan card says so
+    assert "assumedNow = !!(t.qty && t.assumed);" in app and "addToList(chosen(), q, assumedNow)" in app
+    assert "assumedNow = false; note.className = 'rw-rx-copy-status'; note.textContent = '';" in app   # typing makes the number the person's
+    assert "ASSUMED amount: not on your prescription" in app and "listCells[i].badge.hidden = !r.assumed;" in app   # a My list row says so, and stops when typed over
+    assert "S.qtyAssumed = !!(q.qty && q.assumed);" in app and "hint.classList.toggle('rw-rx-assumed', S.qtyAssumed);" in app   # the price card too
+    assert "if (!keepAssumed) S.qtyAssumed = false;" in app
+
+
+def test_the_assumed_style_is_dashed_and_uses_design_tokens_only() -> None:
+    css = (PAGE / "rx.css").read_text(encoding="utf-8")
+    block = css[css.index(".rw-rx-assumed {") : css.index("}", css.index(".rw-rx-assumed {"))]
+    assert "dashed" in block and "var(--rw-orange" in block and "#" not in block
+

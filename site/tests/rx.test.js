@@ -1190,15 +1190,6 @@ test('the tools never reach the network and never store anything: their source h
 
 // ---- Review round (CodeRabbit CLI, 25 findings): tests for each fix. See docs/review-findings.md -------------------------------
 
-test('F2 rx_price_prescription: a quantity with no unit is needs_quantity, an explicit count is priced', async () => {
-  const h = agentHost();
-  const r = await h.call('rx_price_prescription', { medicines: [
-    { drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30 },
-    { drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets' }
-  ] });
-  assert.deepEqual(r.lines.map((l) => l.status), ['needs_quantity', 'priced']);
-});
-
 test('F5 matchScan: dropping the form the prescription gave is not an exact match; a unique match that keeps it is', () => {
   const tablet = [plain('WARFARIN 5 MG TABLET')];
   const dropped = RX.matchScan(tablet, { drug: 'Warfarin', strength: '5 mg', form: 'capsule' });
@@ -1539,4 +1530,94 @@ test('R2-04 the page quotes no fixed Cost Plus shipping or fee', () => {
   assert.ok(!/5\.25/.test(html) && !/\$5 fee/.test(html));
   assert.match(html, /shipping varies by location/);
   assert.match(html, /final total/);
+});
+
+
+// ---- A prescription number with no unit gets a default, and the default is flagged as made up ----------------------------------
+
+test('assumed unit: a bare number for a tablet medicine is assumed to count tablets, flagged, with words that say it is a guess', () => {
+  const ea = byName('LISINOPRIL 10 MG TABLET');
+  const q = RX.scanQuantity(ea, { quantity: 90, quantityUnit: '' });
+  assert.equal(q.qty, 90);
+  assert.equal(q.assumed, true);
+  assert.match(q.note, /^ASSUMED: no unit is printed next to 90/);
+  assert.match(q.note, /our guess, not something on your prescription/);
+  assert.equal(RX.scanQuantity(ea, { quantity: 90 }).assumed, true, 'a missing unit field is the same as an empty one');
+  assert.equal(RX.scanQuantity(ea, { quantity: 90, quantityUnit: '   ' }).assumed, true);
+  assert.equal(RX.scanQuantity(ea, { quantity: 1, quantityUnit: '' }).qty, 1, 'a bare 1 for a tablet is one tablet');
+});
+
+test('assumed unit: a printed unit is never flagged, and nothing printed is changed', () => {
+  const ea = byName('LISINOPRIL 10 MG TABLET'), gm = byName('ACYCLOVIR 5% OINTMENT');
+  ['tablets', 'count', 'patches', '#'].forEach((u) => assert.equal(RX.scanQuantity(ea, { quantity: 30, quantityUnit: u }).assumed, undefined, u));
+  assert.equal(RX.scanQuantity(gm, { quantity: 30, quantityUnit: 'g' }).assumed, undefined);
+  assert.equal(RX.scanQuantity(gm, { quantity: 30, quantityUnit: 'g' }).qty, 30);
+  assert.equal(RX.scanQuantity(ea, { quantity: 1, quantityUnit: 'vial' }).qty, null, 'a package or a mismatch still asks: it is not "no unit"');
+  assert.equal(RX.scanQuantity(gm, { quantity: 1, quantityUnit: 'tube' }).qty, null);
+  assert.equal(RX.scanQuantity(ea, { quantity: null, quantityUnit: '' }).qty, null, 'no number at all: nothing to assume');
+});
+
+test('assumed unit: a cream, liquid or pen with a SMALL bare number is not guessed (it is a tube or a pen), a bigger one is assumed in grams or mL', () => {
+  const gm = byName('ACYCLOVIR 5% OINTMENT'), ml = byName('OZEMPIC 0.25-0.5 MG/DOSE PEN');
+  [1, 2, 3, 4].forEach((n) => {
+    assert.equal(RX.scanQuantity(gm, { quantity: n, quantityUnit: '' }).qty, null, String(n));
+    assert.equal(RX.scanQuantity(ml, { quantity: n, quantityUnit: '' }).qty, null, String(n));
+  });
+  assert.match(RX.scanQuantity(gm, { quantity: 1, quantityUnit: '' }).note, /usually a tube or a pen, so we did not guess/);
+  const at = RX.scanQuantity(gm, { quantity: RX.ASSUME_BULK_MIN, quantityUnit: '' });
+  assert.equal(at.qty, 5);
+  assert.equal(at.assumed, true);
+  assert.match(at.note, /assumed 5 grams/);
+  assert.equal(RX.scanQuantity(gm, { quantity: RX.ASSUME_BULK_MIN - 1, quantityUnit: '' }).qty, null, 'exactly one under the limit asks');
+  assert.equal(RX.scanQuantity(ml, { quantity: 30, quantityUnit: '' }).assumed, true);
+  assert.match(RX.scanQuantity(ml, { quantity: 30, quantityUnit: '' }).note, /assumed 30 mL/);
+});
+
+test('assumed unit: My list keeps the flag until a person changes the amount; the copied text and the totals say so', () => {
+  const a = byName('LISINOPRIL 10 MG TABLET'), b = byName('ELIQUIS 5 MG TABLET');
+  let list = RX.listAdd([], a, 90, { assumed: true }).list;
+  list = RX.listAdd(list, b, 60).list;
+  assert.equal(list[0].assumed, true);
+  assert.equal(list[1].assumed, false);
+  const v = RX.listView(list);
+  assert.deepEqual(v.rows.map((r) => r.assumed), [true, false]);
+  assert.equal(v.assumedCount, 1);
+  const text = RX.listText(v, '2026-12-02', 'CMS NADAC');
+  assert.match(text, /LISINOPRIL 10 MG TABLET, 90 EA \(ASSUMED amount: not printed on the prescription\)/);
+  assert.ok(!/ELIQUIS 5 MG TABLET, 60 EA \(ASSUMED/.test(text));
+  assert.match(text, /1 amount is marked ASSUMED/);
+  assert.ok(!/ASSUMED/.test(RX.listText(RX.listView(RX.listAdd([], b, 60).list), '2026-12-02', 'CMS NADAC')), 'a list with nothing assumed says nothing');
+  assert.equal(RX.listSetQty(list, a, 45)[0].assumed, false, 'a typed amount is no longer assumed');
+  assert.equal(RX.listSetQty(list, a, 45)[1].assumed, false);
+  assert.equal(RX.listAdd(list, a, 30).list[0].assumed, false, 'adding it again with a typed number clears the flag');
+  assert.equal(RX.listAdd(list, a, 30, { assumed: true }).list[0].assumed, true);
+  assert.equal(RX.listRemove(list, a).length, 1);
+  assert.equal(RX.listView([]).assumedCount, 0);
+});
+
+test('assumed unit: the agent prices it, says it was assumed on the line, in the message and in the totals, and rx_my_list reports the flag', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_price_prescription', { medicines: [
+    { drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30 },
+    { drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets' },
+    { drug_name: 'Acyclovir', strength: '5%', form: 'ointment', quantity: 1 }
+  ] });
+  assert.deepEqual(r.lines.map((l) => l.status), ['priced', 'priced', 'needs_quantity']);
+  assert.equal(r.lines[0].quantity_assumed, true);
+  assert.match(r.lines[0].assumption_note, /^ASSUMED/);
+  assert.equal(r.lines[1].quantity_assumed, undefined, 'a printed unit is not flagged');
+  assert.equal(r.totals_for_priced_lines.includes_assumed_quantities, true);
+  assert.match(r.message, /\[ASSUMED: no unit was given/);
+  assert.match(r.message, /includes 1 ASSUMED amount/);
+  assert.match(r.lines[2].note, /usually a tube or a pen/);
+  const clean2 = await h.call('rx_price_prescription', { medicines: [{ drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets' }] });
+  assert.equal(clean2.totals_for_priced_lines.includes_assumed_quantities, false);
+  const items = (await h.call('rx_my_list', { action: 'add', medicine: 'LISINOPRIL 10 MG TABLET', quantity: 30 })).items;
+  assert.equal(items[0].quantity_assumed, false, 'an agent-typed amount is not assumed');
+});
+
+test('assumed unit: the glossary explains the word, and the model is still asked to write "count" so that real counts are not guessed', () => {
+  assert.match(RX.GLOSSARY.assumed.plain, /That guess is ours/);
+  assert.ok(RX.termHelp('assumed'));
+  assert.match(RX.scanPrompt(), /write "count"/);
 });
