@@ -41,7 +41,7 @@ jobs:
         run: uv run rxreality build-nadac --out data/drugs.json
 
       - name: Open a pull request when the file changed
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@v8
         with:
           branch: data/nadac-refresh
           commit-message: "data: refresh CMS NADAC index"
