@@ -21,7 +21,7 @@
 
   <!-- Same relative paths as the live site: this folder is copied to the site root as /rx-reality/ -->
   <link rel="stylesheet" href="../includes/brand.css">
-  <link rel="stylesheet" href="./rx.css?v=2026120506">
+  <link rel="stylesheet" href="./rx.css?v=2026120507">
   <script type="text/javascript" async src="../includes/analytics.js"></script>
 </head>
 <body>
@@ -51,12 +51,25 @@
       <button type="button" id="rx-clear" class="rw-rx-btn">Clear</button>
     </div>
 
+    <div class="rw-rx-scan" id="rx-scan">
+      <div class="rw-rx-scan-row">
+        <button type="button" id="rx-scan-btn" class="rw-rx-btn">Scan my prescription (photo)</button>
+        <button type="button" id="rx-scan-sample" class="rw-rx-btn">Try a sample prescription</button>
+        <input type="file" id="rx-scan-file" accept="image/*" data-clarity-mask="True" hidden>
+        <span class="rw-rx-ai-tag" id="rx-scan-status">Scan: not checked</span>
+      </div>
+      <p class="rw-rx-scan-note">Reads the medicine and the quantity your doctor wrote, so the price matches what you buy instead of a guess of 30. It runs on this device with Chrome's built-in model. The photo is never uploaded or saved, and you confirm what it read.</p>
+      <div id="rx-scan-out" class="rw-rx-scan-out" role="status" data-clarity-mask="True" hidden></div>
+    </div>
+
     <div class="rw-rx-chips" role="group" aria-label="Quick tries">
       <span class="rw-rx-chips-label">Quick tries:</span>
       <button type="button" class="rw-rx-chip" data-rx-q="atorvastatin 20">Cheap generic tablet</button>
       <button type="button" class="rw-rx-chip" data-rx-q="acyclovir 5%">Ointment vs cream</button>
       <button type="button" class="rw-rx-chip" data-rx-q="abilify 10">Brand vs generic</button>
       <button type="button" class="rw-rx-chip" data-rx-q="ozempic">High-cost brand</button>
+      <button type="button" class="rw-rx-chip" data-rx-q="xulane">Birth control patch</button>
+      <button type="button" class="rw-rx-chip" data-rx-q="estradiol patch">Menopause patch</button>
     </div>
 
     <div class="rw-rx-kpis">
@@ -66,6 +79,16 @@
       <div class="rw-rx-kpi"><div class="rw-rx-kpi-val">EA / GM / ML</div><div class="rw-rx-kpi-lbl">Unit-aware fill maths</div></div>
     </div>
   </header>
+
+  <section class="rw-rx-deny" id="rx-deny" aria-labelledby="rx-deny-title">
+    <h2 class="rw-rx-deny-title" id="rx-deny-title">Insurance said no? Paste the message in plain English</h2>
+    <p class="rw-rx-scan-note">Type or paste what the pharmacy or the plan told you, or just a reject code like 75. We explain it and give you the words to say. Nothing you type leaves this page.</p>
+    <label class="rw-rx-note-field" for="rx-deny-text">The message or code
+      <textarea id="rx-deny-text" class="rw-rx-input" data-clarity-mask="True" maxlength="500" rows="2" placeholder="For example: Reject 75, or: refill too soon"></textarea>
+    </label>
+    <div class="rw-rx-chips" id="rx-deny-chips" role="group" aria-label="Common messages"></div>
+    <div id="rx-deny-out" class="rw-rx-deny-out" role="status" data-clarity-mask="True"></div>
+  </section>
 
   <div id="rx-state" class="rw-rx-state" role="status" hidden></div>
   <noscript><div class="rw-rx-state"><strong>JavaScript is needed.</strong><span>The price lookup runs in your browser, so nothing you type is sent anywhere.</span></div></noscript>
@@ -131,6 +154,8 @@
           <a id="rx-link-goodrx" class="rw-rx-btn rw-rx-btn--primary" target="_blank" rel="noopener noreferrer">GoodRx local coupons &#8599;</a>
           <a id="rx-link-costplus" class="rw-rx-btn" target="_blank" rel="noopener noreferrer">Cost Plus Drugs &#8599;</a>
         </div>
+        <p class="rw-rx-tip">Search Cost Plus for: <span class="rw-rx-mono" id="rx-costplus-term"></span>
+          <button type="button" class="rw-rx-btn rw-rx-btn--small" data-rx-copy="rx-costplus-term">Copy</button></p>
         <p class="rw-rx-tip">Costco's pharmacy does not need a membership, and independent pharmacies often quote cash prices close to wholesale. Cost Plus Drugs charges its own cost + 15% + a $5 fee + $5.25 shipping.</p>
 
         <div class="rw-rx-forms" id="rx-forms" hidden>
@@ -189,7 +214,7 @@
 <div id="rw-footer" data-linkedin="" data-related='[]'></div>
 <script src="../includes/rw-footer.js?v=20261107"></script>
 
-<script src="./rx.js?v=2026120506"></script>
-<script src="./rx-app.js?v=2026120506"></script>
+<script src="./rx.js?v=2026120507"></script>
+<script src="./rx-app.js?v=2026120507"></script>
 </body>
 </html>

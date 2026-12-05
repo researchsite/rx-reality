@@ -519,7 +519,7 @@ test('the genericWholesale in the saving line comes from calcPrices, like every 
 test('quick-try chips (rule 12): each finds something in the sample, and the brand-vs-generic chip shows a saving', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'rx-reality', 'index.html'), 'utf8');
   const chips = [...html.matchAll(/data-rx-q="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(chips.length, 4);
+  assert.equal(chips.length, 6);
   chips.forEach((q) => assert.ok(RX.searchView(D, q).total > 0, 'sample: ' + q));
   const brand = RX.searchView(D, brandChipQuery(html)).shown[0];
   assert.ok(RX.savingLine(RX.cardModel(brand, 30)), 'the Brand vs generic chip must show a saving');
@@ -596,4 +596,147 @@ test('parseQty and cleanQty reject exponent, hex and binary spellings (one parse
   assert.equal(RX.cleanQty(12.7, 'GM'), 12);
   assert.equal(RX.cleanQty(Infinity, 'GM'), 15);
   assert.equal(RX.cleanQty(' 0 ', 'ML'), 30);
+});
+
+// ---- Cost Plus search text, patches, insurance messages in plain English, prescription scan --------------------------------
+
+test('costPlusTerm: the plain words to search Cost Plus for, cleaned and cut', () => {
+  assert.equal(RX.costPlusTerm(byName('ACYCLOVIR 5% OINTMENT')), 'acyclovir 5% ointment');
+  assert.ok(!/[‮\u0007]/.test(RX.costPlusTerm(plain('EVIL‮ DRUG\u0007'))));
+  assert.equal(RX.costPlusTerm(plain('X'.repeat(500))).length, 80);
+});
+
+test('patch quick tries find the contraceptive and the menopause patch in the sample', () => {
+  assert.ok(RX.searchView(D, 'xulane').total > 0);
+  assert.ok(RX.searchView(D, 'estradiol patch').total > 0);
+  assert.equal(RX.searchView(D, 'estradiol patch').shown[0].u, 'EA');
+});
+
+test('explainDenial: every common message and every example is recognised (rule 12)', () => {
+  RX.DENIAL_EXAMPLES.forEach((ex) => assert.ok(RX.explainDenial(ex.text).matches.length > 0, ex.label));
+  assert.equal(RX.DENIAL_EXAMPLES.length, 6);
+  const ids = (t) => RX.explainDenial(t).matches.map((m) => m.id);
+  assert.deepEqual(ids('75'), ['prior-auth']);
+  assert.deepEqual(ids('Reject 75'), ['prior-auth']);
+  assert.deepEqual(ids('reject code 70'), ['not-covered']);
+  assert.deepEqual(ids('79'), ['refill-too-soon']);
+  assert.deepEqual(ids('76'), ['quantity']);
+  assert.deepEqual(ids('608'), ['step-therapy']);
+  assert.deepEqual(ids('88'), ['safety-check']);
+  assert.deepEqual(ids('PA required'), ['prior-auth']);
+  assert.deepEqual(ids('Refill Too Soon, 12 days remaining'), ['refill-too-soon']);
+  assert.deepEqual(ids('Deductible not met'), ['copay']);
+  assert.deepEqual(ids('Dispense as written, brand medically necessary'), ['brand-only']);
+  assert.deepEqual(ids('patient not covered'), ['coverage'], 'a patient problem is not a drug problem');
+  assert.deepEqual(ids('No refills remaining'), ['no-refills']);
+});
+
+test('explainDenial: several codes give several explanations, once each', () => {
+  const r = RX.explainDenial('Reject 75, 76 and 75');
+  assert.deepEqual(r.matches.map((m) => m.id), ['prior-auth', 'quantity']);
+  assert.deepEqual(r.codes, ['75', '76']);
+});
+
+test('explainDenial: empty, blank, unknown and look-alike text never invents a meaning', () => {
+  assert.deepEqual(RX.explainDenial('').matches, []);
+  assert.equal(RX.explainDenial('   ').empty, true);
+  assert.equal(RX.explainDenial(null).empty, true);
+  assert.equal(RX.explainDenial('hello there').matches.length, 0);
+  assert.equal(RX.explainDenial('hello there').empty, false);
+  assert.equal(RX.explainDenial('I take 75 mg once a day').matches.length, 0, 'a dose is not a reject code');
+  assert.equal(RX.explainDenial('30 tablets').matches.length, 0);
+  assert.equal(RX.explainDenial('12345').matches.length, 0);
+});
+
+test('explainDenial: a huge or hostile message is cut and never echoed', () => {
+  const r = RX.explainDenial('<img src=x onerror=alert(1)> ' + 'a'.repeat(100000) + ' prior authorization');
+  assert.equal(r.matches.length, 0, 'the match words past the 2,000-character cut are not read');
+  assert.ok(!JSON.stringify(r).includes('onerror'));
+  assert.equal(RX.explainDenial('‮75\u0007').matches[0].id, 'prior-auth');
+});
+
+test('every denial entry is complete: title, plain words, something to ask, and a script that exists or none', () => {
+  RX.DENIALS.forEach((d) => {
+    assert.ok(d.title && d.plain.length > 40 && d.ask.length >= 1, d.id);
+    assert.ok(d.reason === null || RX.PLAYBOOKS[d.reason], d.id);
+    assert.ok(d.codes.length + d.words.length > 0, d.id);
+  });
+  assert.equal(new Set(RX.DENIALS.map((d) => d.id)).size, RX.DENIALS.length);
+});
+
+test('parseScan keeps only the six fields, as clean text and whole numbers in range', () => {
+  const r = RX.parseScan(JSON.stringify({ drug_name: 'Atorvastatin', strength: '20mg', form: 'tablets', quantity: 90, days_supply: 90, directions: 'daily', patient_name: 'Jane Roe', doctor: 'Dr X' }));
+  assert.equal(r.ok, true);
+  assert.deepEqual(Object.keys(r.scan).sort(), ['days', 'directions', 'drug', 'form', 'quantity', 'strength']);
+  assert.equal(r.scan.quantity, 90);
+});
+
+test('parseScan: bad JSON, wrong shapes, missing name, hostile text, and out-of-range numbers', () => {
+  ['', 'not json', '[]', 'null', '42', '{"drug_name": ""}', '{"drug_name": 5}', undefined, null].forEach((raw) => assert.equal(RX.parseScan(raw).ok, false, String(raw)));
+  const r = RX.parseScan({ drug_name: 'A‮B\u0007 ' + 'x'.repeat(500), strength: 's'.repeat(99), form: '', quantity: 0, days_supply: 99999, directions: 'd'.repeat(500) });
+  assert.equal(r.ok, true);
+  assert.ok(r.scan.drug.length <= 80 && !/[‮\u0007]/.test(r.scan.drug));
+  assert.ok(r.scan.strength.length <= 30 && r.scan.directions.length <= 120);
+  assert.equal(r.scan.quantity, null, 'quantity 0 means not shown');
+  assert.equal(r.scan.days, null, 'over 365 days is not believed');
+  assert.equal(RX.parseScan({ drug_name: 'X', quantity: 9999 }).scan.quantity, 9999);
+  assert.equal(RX.parseScan({ drug_name: 'X', quantity: 10000 }).scan.quantity, null);
+  assert.equal(RX.parseScan({ drug_name: 'X', quantity: '60' }).scan.quantity, 60);
+  assert.equal(RX.parseScan({ drug_name: 'X', quantity: 1.5e3 }).scan.quantity, 1500);
+  assert.equal(RX.parseScan({ drug_name: 'X', quantity: '1e3' }).scan.quantity, null);
+});
+
+test('matchScan: "20mg tablets" finds the 20 MG TABLET; a missing strength falls back to the name', () => {
+  const rows = [plain('ATORVASTATIN CALCIUM 20 MG TABLET'), plain('ATORVASTATIN CALCIUM 40 MG TABLET'), plain('LISINOPRIL 10 MG TABLET')];
+  const a = RX.matchScan(rows, { drug: 'Atorvastatin', strength: '20mg', form: 'tablets' });
+  assert.equal(a.exact, true);
+  assert.deepEqual(a.matches.map((d) => d.n), ['ATORVASTATIN CALCIUM 20 MG TABLET']);
+  const b = RX.matchScan(rows, { drug: 'Atorvastatin', strength: '80 mg', form: 'tablet' });
+  assert.equal(b.exact, false);
+  assert.equal(b.matches.length, 2, 'same name, other strengths: the person picks');
+  const c = RX.matchScan(rows, { drug: 'Lipitor', strength: '', form: '' });
+  assert.deepEqual(c.matches, [], 'a brand name that is not in the file finds nothing, and says so');
+});
+
+test('matchScan: no more than 5 candidates, and odd characters do not break it', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => plain('AMOX ' + i + ' MG'));
+  assert.equal(RX.matchScan(rows, { drug: 'amox', strength: '', form: '' }).matches.length, 5);
+  assert.deepEqual(RX.matchScan(rows, { drug: '(((', strength: '', form: '' }).matches, []);
+  assert.deepEqual(RX.matchScan(rows, { drug: '.*', strength: '', form: '' }).matches, []);
+});
+
+test('scanWords normalises strengths and plurals and nothing else', () => {
+  assert.equal(RX.scanWords('Atorvastatin 20mg Tablets'), 'atorvastatin 20 mg tablet');
+  assert.equal(RX.scanWords('Glass cream'), 'glass cream', 'a word ending in ss keeps it');
+  assert.equal(RX.scanWords('0.5%  gel'), '0.5% gel');
+});
+
+test('the scan prompt asks for no names, and the schema has exactly the six fields', () => {
+  assert.match(RX.scanPrompt(), /Never include a patient name, a doctor name/);
+  assert.deepEqual(Object.keys(RX.SCAN_SCHEMA.properties).sort(), ['days_supply', 'directions', 'drug_name', 'form', 'quantity', 'strength']);
+  assert.deepEqual(RX.SCAN_SCHEMA.required.slice().sort(), Object.keys(RX.SCAN_SCHEMA.properties).sort());
+});
+
+test('the sample prescription (rule 12): its answer matches the text printed on the image, and it finds a drug in the sample and the real file', () => {
+  const svg = fs.readFileSync(path.join(__dirname, '..', 'rx-reality', 'sample-prescription.svg'), 'utf8');
+  const s = RX.SAMPLE_SCAN;
+  assert.ok(/SAMPLE PRESCRIPTION/.test(svg), 'the image says it is a sample');
+  assert.ok(svg.includes(s.drug_name) && svg.includes(s.strength) && svg.includes(s.form));
+  assert.ok(svg.includes('#' + s.quantity) && svg.includes('Days supply: ' + s.days_supply));
+  assert.ok(svg.includes(s.directions.replace('Take', 'Sig: Take')));
+  const parsed = RX.parseScan(s);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.scan.quantity, 90);
+  assert.ok(RX.matchScan(D, parsed.scan).matches.length > 0, 'sample file');
+  const real = path.join(__dirname, '..', '..', 'data', 'drugs.json');
+  if (fs.existsSync(real)) {
+    const data = RX.validateDrugs(JSON.parse(fs.readFileSync(real, 'utf8')));
+    const m = RX.matchScan(data.drugs, parsed.scan);
+    assert.ok(m.matches.length > 0, 'real file');
+    assert.equal(RX.cardModel(m.matches[0], parsed.scan.quantity).qty, 90);
+  }
+});
+
+test('the sample path is one variable (S3)', () => {
+  assert.equal(RX.paths.sample, './sample-prescription.svg');
 });

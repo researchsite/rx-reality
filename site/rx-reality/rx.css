@@ -36,6 +36,24 @@
 .rw-rx-kpi-val { font-family: var(--rw-font-mono); font-size: 1.05rem; font-weight: 700; }
 .rw-rx-kpi-lbl { font-size: 0.75rem; color: var(--rw-text-muted); }
 
+/* Scan a prescription, and the insurance-message explainer */
+.rw-rx-scan { margin: 0 0 0.9rem; }
+.rw-rx-scan-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.rw-rx-scan-note { font-size: 0.8rem; color: var(--rw-text-muted); margin: 0.4rem 0 0.6rem; max-width: 72ch; }
+.rw-rx-scan-out { margin-top: 0.5rem; padding: 0.8rem 0.9rem; border: 1px solid var(--rw-border); border-left: 3px solid var(--rw-indigo); border-radius: var(--rw-r); background: var(--rw-bg-alt); font-size: 0.88rem; }
+.rw-rx-scan-out p { margin: 0 0 0.4rem; }
+.rw-rx-scan-pick { display: grid; gap: 0.35rem; margin-top: 0.5rem; }
+.rw-rx-scan-pick button { min-height: 44px; display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.4rem 0.7rem; border: 1px solid var(--rw-border); border-radius: var(--rw-r-sm); background: var(--rw-card); color: var(--rw-text); font-size: 0.83rem; text-align: left; cursor: pointer; }
+.rw-rx-scan-pick button:hover { background: var(--rw-bg-subtle); }
+.rw-rx-deny { background: var(--rw-card); border: 1px solid var(--rw-border); border-radius: var(--rw-r-lg); padding: 1.1rem 1.3rem; margin-bottom: 1.25rem; box-shadow: var(--rw-shadow-xs); }
+.rw-rx-deny-title { font-family: var(--rw-font-display); font-size: 1.05rem; margin: 0; }
+.rw-rx-deny-out { display: grid; gap: 0.6rem; margin-top: 0.4rem; }
+.rw-rx-deny-card { border: 1px solid var(--rw-border); border-left: 3px solid var(--rw-orange); border-radius: var(--rw-r); background: var(--rw-bg-alt); padding: 0.7rem 0.9rem; }
+.rw-rx-deny-card h3 { font-family: var(--rw-font-display); font-size: 0.95rem; margin: 0 0 0.3rem; }
+.rw-rx-deny-card p { margin: 0 0 0.4rem; font-size: 0.88rem; }
+.rw-rx-deny-card ul { margin: 0 0 0.5rem 1.1rem; padding: 0; font-size: 0.85rem; color: var(--rw-text-muted); }
+.rw-rx-deny-lbl { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--rw-text-muted); margin: 0.2rem 0; }
+
 /* Designed states: loading, missing file, invalid file, no match (S5) */
 .rw-rx-state { display: flex; flex-direction: column; gap: 0.35rem; align-items: flex-start; padding: 1rem 1.15rem; margin-bottom: 1rem; border: 1px solid var(--rw-border); border-left: 3px solid var(--rw-orange); border-radius: var(--rw-r); background: var(--rw-bg-alt); color: var(--rw-text-muted); font-size: 0.9rem; }
 .rw-rx-state strong { color: var(--rw-text); font-family: var(--rw-font-display); }

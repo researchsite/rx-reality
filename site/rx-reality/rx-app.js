@@ -28,6 +28,11 @@
   var footerText = footerNode ? footerNode.textContent : '';   // as written in index.html, kept so a later load can put it back
   var aiGen = RX.generation();        // a newer ask, another drug or reason, or Clear makes an older model answer stale (rule 8)
   var aiCtl = null;
+  var scanGen = RX.generation();      // a newer scan, another file or Clear makes an older read stale (rule 8)
+  var scanCtl = null;
+  var scanReady = false;              // the on-device model can read pictures
+  var SCAN_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'image' }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
+  var MAX_PHOTO_BYTES = 10 * 1024 * 1024;
   var AI_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -217,7 +222,7 @@
   }
 
   // Hooks the later tickets fill in (other forms, scripts, links, on-device AI).
-  function onReady() { checkAi(); }
+  function onReady() { checkAi(); checkScan(); }
   function onSelect() { aiReset(); renderForms(); renderTabs(); renderHandoff(); }
   function onCard(m) { renderSaving(m); }
 
@@ -274,6 +279,7 @@
     setLink('rx-link-costplus', h.costPlus);
     show('rx-script-pharm', h.pharm);
     show('rx-script-doc', h.doc);
+    show('rx-costplus-term', RX.costPlusTerm(S.drug));
     resetCopyButtons();
   }
 
@@ -381,11 +387,168 @@
   }
 
   // ---------------------------------------------------------------------------------------------------------------
+  // Insurance said no: plain English (a fixed table in RX.DENIALS, no AI)
+  function renderDenial() {
+    var out = $('rx-deny-out');
+    var r = RX.explainDenial($('rx-deny-text').value);
+    out.textContent = '';
+    if (r.empty) return;
+    if (!r.matches.length) {
+      out.appendChild(message('We do not recognise that message', 'Ask the pharmacist: "What exactly did the plan say, and what reject code did it return?" Then paste the code or the words here.'));
+      return;
+    }
+    r.matches.forEach(function (m) {
+      var card = el('div', { className: 'rw-rx-deny-card' }, [
+        el('h3', {}, m.title),
+        el('p', {}, m.plain),
+        el('div', { className: 'rw-rx-deny-lbl' }, 'What to ask'),
+        el('ul', {}, m.ask.map(function (a) { return el('li', {}, a); }))
+      ]);
+      if (m.reason) {
+        var note = el('p', { className: 'rw-rx-qty-hint' }, '');
+        var b = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'Show the script for this');
+        b.addEventListener('click', function () {
+          S.reason = m.reason;
+          if (!S.drug) { note.textContent = 'Pick a medicine below first. The script will use this reason.'; $('rx-search').focus(); return; }
+          aiReset(); renderTabs(); renderHandoff();
+          $('rx-tabs').scrollIntoView({ block: 'center' });
+        });
+        card.appendChild(b);
+        card.appendChild(note);
+      }
+      out.appendChild(card);
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Scan a prescription (rule 7: on-device model, photo never leaves the device, the person confirms)
+  function scanSay(text) {
+    var out = $('rx-scan-out');
+    out.textContent = '';
+    out.hidden = false;
+    out.appendChild(el('p', {}, text));
+  }
+
+  function checkScan() {
+    var LM = window.LanguageModel;
+    var tag = $('rx-scan-status');
+    if (!LM || typeof LM.availability !== 'function') { tag.textContent = 'Scan: needs Chrome with built-in AI (the sample still works)'; return; }
+    LM.availability(SCAN_OPTS).then(function (a) {
+      var text = { available: 'ready, off until you ask', downloadable: 'needs a one-time download', downloading: 'downloading' }[a];
+      scanReady = !!text;
+      tag.textContent = text ? 'Scan: ' + text : 'Scan: not available on this device (the sample still works)';
+    }).catch(function () { tag.textContent = 'Scan: not available on this device (the sample still works)'; });
+  }
+
+  function fileError(text) { var e = new Error(text); e.name = 'ScanFileError'; return e; }
+
+  function fileBitmap(file) {
+    if (!file || !/^image\//.test(file.type)) return Promise.reject(fileError('That file is not a picture. Choose a photo of the prescription.'));
+    if (file.size > MAX_PHOTO_BYTES) return Promise.reject(fileError('That photo is larger than 10 MB. Choose a smaller one.'));
+    return createImageBitmap(file).catch(function () { throw fileError('That picture format cannot be read. Try a JPG or PNG.'); });
+  }
+
+  function sampleBitmap() {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        var canvas = document.createElement('canvas');
+        canvas.width = 800;
+        canvas.height = 1000;
+        canvas.getContext('2d').drawImage(img, 0, 0, 800, 1000);
+        createImageBitmap(canvas).then(resolve, reject);
+      };
+      img.onerror = function () { reject(fileError('The sample picture could not be loaded.')); };
+      img.src = RX.paths.sample;
+    });
+  }
+
+  function readWithModel(bitmap, ctl) {
+    var content = [{ type: 'text', value: RX.scanPrompt() }, { type: 'image', value: bitmap }];
+    return window.LanguageModel.create({ expectedInputs: SCAN_OPTS.expectedInputs, expectedOutputs: SCAN_OPTS.expectedOutputs, signal: ctl.signal }).then(function (session) {
+      return session.prompt([{ role: 'user', content: content }], { responseConstraint: RX.SCAN_SCHEMA, signal: ctl.signal }).then(
+        function (reply) { session.destroy(); return reply; },
+        function (e) { session.destroy(); throw e; }
+      );
+    }).then(function (reply) { bitmap.close(); return reply; }, function (e) { bitmap.close(); throw e; });
+  }
+
+  function scanCancel() {
+    scanGen.cancel();
+    if (scanCtl) scanCtl.abort();
+    scanCtl = null;
+  }
+
+  function scanClear() {
+    scanCancel();
+    $('rx-scan-out').hidden = true;
+    $('rx-scan-out').textContent = '';
+  }
+
+  function runScan(source) {
+    if (!S.data) return;
+    scanCancel();
+    var token = scanGen.next();
+    var ctl = scanCtl = new AbortController();
+    var sample = source === 'sample';
+    scanSay(sample && !scanReady ? 'Loading the sample prescription.' : 'Reading the prescription on this device. The first use may download the model.');
+    (sample ? sampleBitmap() : fileBitmap(source)).then(function (bitmap) {
+      if (sample && !scanReady) { bitmap.close(); return { demo: true, raw: RX.SAMPLE_SCAN }; }
+      return readWithModel(bitmap, ctl).then(function (raw) { return { demo: false, raw: raw }; });
+    }).then(function (r) {
+      if (!scanGen.current(token)) return;
+      var parsed = RX.parseScan(r.raw);
+      if (!parsed.ok) { scanSay(parsed.why + ' Try a clearer, straight-on photo, or type the medicine in the search box.'); return; }
+      renderScan(parsed.scan, r.demo);
+    }).catch(function (e) {
+      if (!scanGen.current(token) || (e && e.name === 'AbortError')) return;
+      scanSay((e && e.name === 'ScanFileError' ? e.message : RX.describeAiError(e)) + ' You can still type the medicine in the search box.');
+    });
+  }
+
+  function renderScan(scan, demo) {
+    var out = $('rx-scan-out');
+    var m = RX.matchScan(S.data.drugs, scan);
+    var said = [[scan.drug, scan.strength, scan.form].filter(Boolean).join(' '), scan.quantity ? 'quantity ' + scan.quantity : 'no quantity found']
+      .concat(scan.days ? [scan.days + ' days'] : [], scan.directions ? [scan.directions] : []).join(' · ');
+    out.textContent = '';
+    out.hidden = false;
+    out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '), said]));
+    if (demo) out.appendChild(el('p', { className: 'rw-rx-muted' }, 'The on-device model is not available in this browser, so this is the answer printed on the sample, not read by AI. In Chrome with built-in AI, the model reads the picture.'));
+    if (!m.matches.length) {
+      out.appendChild(el('p', {}, 'Nothing in the NADAC file matches "' + m.query + '". Try the generic name, or the first word, in the search box.'));
+      return;
+    }
+    out.appendChild(el('p', {}, (m.exact ? 'Pick the medicine' : 'No exact strength or form match. These share the name; pick the right one') +
+      (scan.quantity ? ' to price ' + scan.quantity + ':' : '. The prescription gave no quantity, so set it yourself:')));
+    var list = el('div', { className: 'rw-rx-scan-pick' });
+    m.matches.forEach(function (d) {
+      var b = el('button', { type: 'button' }, [el('span', {}, RX.clean(d.n)), el('span', { className: 'rw-rx-mono' }, RX.unitPrice(d.p) + ' / ' + d.u)]);
+      b.addEventListener('click', function () { selectWith(d, scan.quantity); });
+      list.appendChild(b);
+    });
+    out.appendChild(list);
+  }
+
+  // Select a medicine and price the quantity the doctor wrote (null keeps the unit's default).
+  function selectWith(d, qty) {
+    select(d);
+    if (qty) {
+      setQty(qty);
+      var box = $('rx-qty-custom');
+      if (box) box.value = String(S.qty);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
   // Controls
   function clearAll() {
     $('rx-search').value = '';
     $('rx-doc-name').value = '';
     $('rx-ai-note').value = '';
+    $('rx-deny-text').value = '';
+    renderDenial();
+    scanClear();
     S.reason = RX.DEFAULT_REASON;
     S.drug = null;
     $('rx-detail').hidden = true;
@@ -407,6 +570,23 @@
     b.addEventListener('click', function () { copyFrom(b); });
     b.addEventListener('blur', function () { if (b.hasAttribute('data-rx-label')) b.textContent = b.getAttribute('data-rx-label'); });
   });
+  $('rx-deny-text').addEventListener('input', renderDenial);
+  RX.DENIAL_EXAMPLES.forEach(function (ex) {
+    var b = el('button', { type: 'button', className: 'rw-rx-chip' }, ex.label);
+    b.addEventListener('click', function () { $('rx-deny-text').value = ex.text; renderDenial(); });
+    $('rx-deny-chips').appendChild(b);
+  });
+  $('rx-scan-btn').addEventListener('click', function () {
+    if (!S.data) return;
+    if (!scanReady) { scanSay('Reading a photo needs Chrome with its built-in AI model, which is not available here. Type the medicine and the quantity instead, or press "Try a sample prescription" to see how it works.'); return; }
+    $('rx-scan-file').click();
+  });
+  $('rx-scan-file').addEventListener('change', function () {
+    var file = $('rx-scan-file').files && $('rx-scan-file').files[0];
+    $('rx-scan-file').value = '';
+    if (file) runScan(file);
+  });
+  $('rx-scan-sample').addEventListener('click', function () { runScan('sample'); });
   $('rx-search').addEventListener('input', render);
   $('rx-clear').addEventListener('click', clearAll);
   $('rx-reset').addEventListener('click', resetAll);

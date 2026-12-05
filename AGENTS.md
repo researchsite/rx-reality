@@ -76,19 +76,23 @@ page ships).
    rule closes.
 
 6. **Nothing a person does is stored or sent.** The search text, the quantity, the denial reason, the doctor
-   note and the optional note for the on-device model stay in memory in the tab. No `localStorage`,
+   note, the insurance message, the prescription photo and the optional note for the on-device model stay in memory in the tab. No `localStorage`,
    `sessionStorage`, cookie or IndexedDB for them, no request that carries them. The only thing sent to the
    on-device model is non-identifying context (drug name, reason, quantity, the person's optional note), and
-   only when the person turns it on. Analytics counts page views and clicks only: every input and every area that
+   only when the person turns it on (a prescription photo is the one exception to "non-identifying": it goes to the on-device model
+   only, and the model is told to return no names). Analytics counts page views and clicks only: every input and every area that
    shows what a person typed carries `data-clarity-mask="True"`, and `tests/test_site_pages.py` fails when one
    loses it.
    Applies to: everything in `site/rx-reality/`.
    Why: a medication is health information; a privacy promise that code can break must be tested.
 
-7. **On-device AI never touches a price and is never required.** Chrome's built-in model (`LanguageModel`) may
-   only reword the doctor message. It is off until the person asks, its output is shown as text, labelled as
-   written by the model, and the deterministic template is always available and always the fallback. No API key,
-   no backend, no bring-your-own-key.
+7. **On-device AI never touches a price and is never required.** Chrome's built-in model (`LanguageModel`) may do two things only:
+   reword the doctor message, and read a prescription photo the person chooses, to propose a medicine name, strength, form and quantity.
+   It is off until the person asks. Its output is shown as text and labelled as read or written by the model; for a photo the person must
+   pick the matching medicine before anything is priced, and only the six whitelisted fields of the answer are kept (`RX.parseScan`). The
+   photo is processed on the device: never uploaded, never stored, never shown back. The deterministic path (typing a name, the template,
+   the sample prescription) is always available and is the fallback. No API key, no backend, no bring-your-own-key. The insurance-message
+   explainer (`RX.DENIALS`) is a fixed table, not a model.
    Applies to: `site/rx-reality/`.
    Why: see rule 1; and the page must work for the many people whose browser has no model.
 

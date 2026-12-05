@@ -13,6 +13,7 @@ site/
     rx.css               styles: only --rw-* design tokens, classes prefixed rw-rx- (AGENTS.md S1)
     rx.js                helpers and the one implementation of the maths, search and scripts (window.RX; also require()-able by Node tests)
     rx-app.js            the page controller: only DOM wiring, it asks RX for every number and text
+    sample-prescription.svg  a made-up prescription for the "Try a sample prescription" button (labelled SAMPLE on the image)
     data/drugs.json      dev copy (git-ignored): the real data/drugs.json, or the labelled sample, put there by scripts/sync-dev-assets.ps1
   tests/rx.test.js       Node tests for rx.js (node --test site/tests/rx.test.js); pytest runs them too when node is installed
   includes/, fonts/      dev copies of the RawWeights design system, nav, footer and fonts (git-ignored; synced)
