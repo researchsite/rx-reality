@@ -160,10 +160,14 @@
 
   // --- The data file (rule 4's reader; rule 12 uses it for the fixture too) ------------------------------------------
   // Throws an Error with a plain message; the page turns it into a designed state.
+  // Own keys only: 'constructor' and 'toString' are not units or types.
+  function has(table, key) { return Object.prototype.hasOwnProperty.call(table, key); }
+
   function validateDrugs(data) {
     function fail(msg) { throw new Error('drugs.json: ' + msg); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) fail('not an object');
-    if (typeof data.as_of !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.as_of) || isNaN(Date.parse(data.as_of))) fail('as_of is not an ISO date');
+    if (typeof data.as_of !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.as_of) || isNaN(Date.parse(data.as_of)) ||
+        new Date(data.as_of).toISOString().slice(0, 10) !== data.as_of) fail('as_of is not an ISO date'); // the round trip rejects 2026-02-30
     if (typeof data.source !== 'string' || !data.source) fail('source is missing');
     if (!Array.isArray(data.drugs) || data.drugs.length < MIN_DRUGS) fail('drugs is empty or not a list');
     if (data.count !== data.drugs.length) fail('count (' + data.count + ') does not match the list (' + data.drugs.length + ')');
@@ -171,9 +175,9 @@
       var at = 'drugs[' + i + ']: ';
       if (!d || typeof d !== 'object') fail(at + 'not an object');
       if (typeof d.n !== 'string' || !d.n.trim()) fail(at + 'n (name) is blank');
-      if (!UNIT_PRESETS[d.u]) fail(at + 'u (unit) is not EA, GM or ML');
+      if (!has(UNIT_PRESETS, d.u)) fail(at + 'u (unit) is not EA, GM or ML');
       if (typeof d.p !== 'number' || !(d.p > 0) || !Number.isFinite(d.p)) fail(at + 'p (price) is not a positive number');
-      if (!TYPE_LABELS[d.t]) fail(at + 't (type) is not G, B, B-ANDA or B-BIO');
+      if (!has(TYPE_LABELS, d.t)) fail(at + 't (type) is not G, B, B-ANDA or B-BIO');
       if (typeof d.otc !== 'boolean') fail(at + 'otc is not true or false');
       if (d.gp !== null && !(typeof d.gp === 'number' && d.gp > 0 && Number.isFinite(d.gp))) fail(at + 'gp is not null or a positive number');
       if (typeof d.ndc !== 'string' || !/^\d{11}$/.test(d.ndc)) fail(at + 'ndc is not 11 digits');

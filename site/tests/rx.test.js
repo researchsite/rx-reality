@@ -141,6 +141,17 @@ test('validateDrugs accepts the B-BIO class that the real CMS file contains', ()
   assert.ok(RX.TYPE_LABELS['B-BIO']);
 });
 
+test('validateDrugs rejects inherited property names and impossible dates', () => {
+  const bad = (mutate, re) => { const f = JSON.parse(JSON.stringify(FIXTURE)); mutate(f); assert.throws(() => RX.validateDrugs(f), re); };
+  bad((f) => { f.drugs[0].t = 'toString'; }, /type/);
+  bad((f) => { f.drugs[0].t = '__proto__'; }, /type/);
+  bad((f) => { f.drugs[0].u = 'constructor'; }, /unit/);
+  bad((f) => { f.as_of = '2026-02-30'; }, /as_of/);
+  bad((f) => { f.as_of = '2026-04-31'; }, /as_of/);
+  const leap = JSON.parse(JSON.stringify(FIXTURE)); leap.as_of = '2028-02-29';
+  assert.doesNotThrow(() => RX.validateDrugs(leap));
+});
+
 test('safeUrl accepts only http(s); clean strips invisible characters', () => {
   assert.ok(RX.safeUrl('https://www.goodrx.com/eliquis'));
   assert.equal(RX.safeUrl('javascript:alert(1)'), null);

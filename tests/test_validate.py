@@ -28,6 +28,8 @@ def mutated(mutate: Any) -> dict[str, Any]:
 BAD: list[tuple[str, Any]] = [
     ("as_of format", lambda d: d.update(as_of="11/30/2026")),
     ("as_of not a date", lambda d: d.update(as_of="2026-13-45")),
+    ("as_of 30 February", lambda d: d.update(as_of="2026-02-30")),
+    ("as_of Arabic digits", lambda d: d.update(as_of="٢٠٢٦-12-02")),
     ("as_of missing", lambda d: d.pop("as_of")),
     ("source blank", lambda d: d.update(source="")),
     ("empty drugs", lambda d: d.update(drugs=[], count=0)),
@@ -42,10 +44,14 @@ BAD: list[tuple[str, Any]] = [
     ("price null", lambda d: d["drugs"][0].update(p=None)),
     ("price bool", lambda d: d["drugs"][0].update(p=True)),
     ("type", lambda d: d["drugs"][0].update(t="X")),
+    ("type inherited name", lambda d: d["drugs"][0].update(t="toString")),
+    ("unit inherited name", lambda d: d["drugs"][0].update(u="constructor")),
+    ("unit proto", lambda d: d["drugs"][0].update(u="__proto__")),
     ("otc text", lambda d: d["drugs"][0].update(otc="N")),
     ("gp zero", lambda d: d["drugs"][0].update(gp=0)),
     ("gp text", lambda d: d["drugs"][0].update(gp="1")),
     ("ndc short", lambda d: d["drugs"][0].update(ndc="123")),
+    ("ndc Arabic digits", lambda d: d["drugs"][0].update(ndc="١" * 11)),
     ("ndc number", lambda d: d["drugs"][0].update(ndc=12345678901)),
     ("drug null", lambda d: d["drugs"].__setitem__(0, None)),
 ]
@@ -73,12 +79,13 @@ def test_the_page_validator_agrees_on_every_case_and_on_the_real_excerpt() -> No
     cases = [("ok", SAMPLE), ("excerpt", build_data(FIXTURES / "nadac_excerpt.csv", min_drugs=1))]
     cases += [(label, mutated(m)) for label, m in BAD]
     script = (
-        "const RX=require(process.argv[1]);const cases=JSON.parse(process.argv[2]);"
+        "const RX=require(process.argv[1]);const cases=JSON.parse(require('fs').readFileSync(0,'utf8'));"
         "console.log(JSON.stringify(cases.map(([l,d])=>{try{RX.validateDrugs(d);return [l,true]}catch(e){return [l,false]}})))"
     )
     assert NODE
     proc = subprocess.run(
-        [NODE, "-e", script, str(ROOT / "site" / "rx-reality" / "rx.js"), json.dumps(cases)],
+        [NODE, "-e", script, str(ROOT / "site" / "rx-reality" / "rx.js")],
+        input=json.dumps(cases),
         capture_output=True,
         text=True,
         check=True,

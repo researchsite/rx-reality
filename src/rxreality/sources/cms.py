@@ -1,8 +1,11 @@
 """CMS NADAC download: the metastore names the newest CSV, then the CSV is streamed to a local file.
 
 The dataset id is fixed; the dated CSV URL is never hard-coded, it is read from `distribution[0].downloadURL`.
+Redirects are followed by hand so a hop to plain http is refused before any request is sent to it.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +16,7 @@ from rxreality.errors import BuildError
 DATASET_ID = "fbb83258-11c7-47f5-8b18-5f8e79f7e704"
 METASTORE_URL = f"https://data.medicaid.gov/api/1/metastore/schemas/dataset/items/{DATASET_ID}"
 MAX_DOWNLOAD_BYTES = 1_000_000_000  # the 2026 file is ~125 MB (a whole year of weeks); this only stops a runaway response
+MAX_REDIRECTS = 5
 TIMEOUT = httpx.Timeout(30.0, read=120.0)
 
 
@@ -27,24 +31,40 @@ def csv_url_from_metastore(meta: Any) -> str:
     return url
 
 
+@contextmanager
+def _open(http: httpx.Client, url: str) -> Iterator[httpx.Response]:
+    """A streamed GET that follows redirects itself: every hop must be https and is checked before it is requested."""
+    for _ in range(MAX_REDIRECTS + 1):
+        if not url.startswith("https://"):
+            raise BuildError(f"refusing a link that is not https: {url}")
+        with http.stream("GET", url) as resp:
+            if not resp.is_redirect:
+                yield resp
+                return
+            location = resp.headers.get("location")
+            if not location:
+                raise BuildError(f"{url} redirected without a location")
+            url = str(resp.url.join(location))
+    raise BuildError("too many redirects")
+
+
 def fetch_latest_csv(dest: Path, client: httpx.Client | None = None) -> None:
     """Download the newest NADAC CSV to `dest`. Any HTTP, network or size problem is a BuildError."""
     own = client is None
-    http = client or httpx.Client(timeout=TIMEOUT, follow_redirects=True)
+    http = client or httpx.Client(timeout=TIMEOUT, follow_redirects=False)
     try:
         try:
-            r = http.get(METASTORE_URL)
-            r.raise_for_status()
-            url = csv_url_from_metastore(r.json())
-        except httpx.HTTPError as e:
+            with _open(http, METASTORE_URL) as r:
+                r.raise_for_status()
+                r.read()
+                url = csv_url_from_metastore(r.json())
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
             raise BuildError(f"could not read the CMS metastore: {e}") from e
         except ValueError:
             raise BuildError("the CMS metastore answer is not JSON") from None
         try:
-            with http.stream("GET", url) as resp:
+            with _open(http, url) as resp:
                 resp.raise_for_status()
-                if resp.url.scheme != "https":  # a redirect may not downgrade the download
-                    raise BuildError(f"the CMS CSV ended up at a link that is not https: {resp.url}")
                 size = 0
                 with dest.open("wb") as f:
                     for chunk in resp.iter_bytes():

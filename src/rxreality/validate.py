@@ -27,7 +27,7 @@ def validate_drugs(data: Any) -> None:
     if not isinstance(data, dict):
         fail("not an object")
     as_of = data.get("as_of")
-    if not isinstance(as_of, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of):
+    if not isinstance(as_of, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", as_of):
         fail("as_of is not an ISO date")
     try:
         date.fromisoformat(as_of)
@@ -57,5 +57,5 @@ def validate_drugs(data: Any) -> None:
             fail(at + "otc is not true or false")
         if d.get("gp") is not None and not _number(d.get("gp")):
             fail(at + "gp is not null or a positive number")
-        if not isinstance(d.get("ndc"), str) or not re.fullmatch(r"\d{11}", d["ndc"]):
+        if not isinstance(d.get("ndc"), str) or not re.fullmatch(r"[0-9]{11}", d["ndc"]):
             fail(at + "ndc is not 11 digits")

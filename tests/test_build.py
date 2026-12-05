@@ -20,6 +20,7 @@ from rxreality.build import (
     parse_price,
     read_newest_week,
     render,
+    write_atomic,
 )
 from rxreality.errors import BuildError
 from rxreality.validate import validate_drugs
@@ -293,3 +294,27 @@ def test_too_many_skipped_rows_fail_the_build_but_exactly_at_the_limit_passes(tm
     over = write_csv(tmp_path / "over.csv", good + bad + [row(name="X 1 MG TABLET", ndc="00000000999", price="$1.00")])
     with pytest.raises(BuildError, match="skipped .* rows"):
         build_data_with_stats(over)
+
+
+def test_non_ascii_digits_are_not_digits() -> None:
+    arabic = "١٢"  # two Arabic-Indic digits: Python's \d matches them, the page's \d does not
+    assert parse_price(arabic) is None
+    assert agg([row(ndc=arabic * 5 + "1")]) == []
+    with pytest.raises(BuildError, match="As of Date"):
+        parse_as_of(f"{arabic}/02/2026")
+
+
+def test_a_failed_replace_with_a_failed_cleanup_is_still_a_build_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def deny_replace(*a: object, **k: object) -> None:
+        raise PermissionError("held by another process")
+
+    def deny_unlink(self: Path, *a: object, **k: object) -> None:
+        raise PermissionError("held by antivirus")
+
+    monkeypatch.setattr("rxreality.build.os.replace", deny_replace)
+    monkeypatch.setattr("rxreality.build.time.sleep", lambda s: None)
+    monkeypatch.setattr(Path, "unlink", deny_unlink)
+    out = tmp_path / "drugs.json"
+    with pytest.raises(BuildError, match="could not write"):
+        write_atomic(out, "{}")
+    assert not out.exists()

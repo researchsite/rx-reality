@@ -35,9 +35,10 @@ REQUIRED_COLUMNS = (
     "Corresponding Generic Drug NADAC Per Unit",
     "As of Date",
 )
-_DATE = re.compile(r"\d{2}/\d{2}/\d{4}")
-_PRICE = re.compile(r"\d+(\.\d+)?")
-_NDC = re.compile(r"\d{11}")
+# [0-9], not \d: Python's \d also matches non-ASCII digits, which the page's validator rejects
+_DATE = re.compile(r"[0-9]{2}/[0-9]{2}/[0-9]{4}")
+_PRICE = re.compile(r"[0-9]+(\.[0-9]+)?")
+_NDC = re.compile(r"[0-9]{11}")
 
 # One kept CSV row: (unit, price, classification, otc, generic price or None, ndc)
 Row = tuple[str, float, str, bool, float | None, str]
@@ -218,7 +219,10 @@ def write_atomic(out: Path, text: str) -> None:
     except OSError as e:
         raise BuildError(f"could not write {out}: {e}") from e
     finally:
-        Path(tmp).unlink(missing_ok=True)
+        try:
+            Path(tmp).unlink(missing_ok=True)
+        except OSError:
+            pass  # a leftover .tmp is harmless; it must not hide the real error
 
 
 def build_nadac(out: Path, csv_path: Path | None = None, min_drugs: int = MIN_DRUGS) -> tuple[dict[str, Any], Stats]:
