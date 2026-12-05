@@ -225,6 +225,16 @@ def write_atomic(out: Path, text: str) -> None:
             pass  # a leftover .tmp is harmless; it must not hide the real error
 
 
+def refuse_older_than(out: Path, as_of: str) -> None:
+    """A snapshot older than the file already at `out` is a stale CMS answer, never an update. An unreadable `out` is ignored."""
+    try:
+        existing = date.fromisoformat(json.loads(out.read_text(encoding="utf-8"))["as_of"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    if date.fromisoformat(as_of) < existing:
+        raise BuildError(f"the CMS snapshot ({as_of}) is older than {out} ({existing.isoformat()}); not replacing it")
+
+
 def build_nadac(out: Path, csv_path: Path | None = None, min_drugs: int = MIN_DRUGS) -> tuple[dict[str, Any], Stats]:
     """Download (unless `csv_path` is given), aggregate, validate, write. Returns the data written and its stats."""
     if csv_path is not None:
@@ -234,5 +244,6 @@ def build_nadac(out: Path, csv_path: Path | None = None, min_drugs: int = MIN_DR
             downloaded = Path(tmp) / "nadac.csv"
             cms.fetch_latest_csv(downloaded)
             data, stats = build_data_with_stats(downloaded, min_drugs)
+    refuse_older_than(out, data["as_of"])
     write_atomic(out, render(data))
     return data, stats

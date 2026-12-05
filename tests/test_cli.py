@@ -148,3 +148,43 @@ def test_build_error_is_the_only_failure_type_for_a_bad_csv(tmp_path: Path) -> N
 def test_no_ansi_in_error_output(tmp_path: Path) -> None:
     r = runner.invoke(app, ["build-nadac", "--from-csv", str(tmp_path / "missing.csv")])
     assert not re.search(r"\x1b\[", r.output)
+
+
+def _file_dated(path: Path, as_of: str) -> None:
+    path.write_text(json.dumps({"as_of": as_of, "source": "CMS NADAC", "count": 1, "drugs": [
+        {"n": "X 1 MG TABLET", "u": "EA", "p": 1.0, "t": "G", "otc": False, "gp": None, "ndc": "00000000001"}]}), encoding="utf-8")
+
+
+def test_an_older_snapshot_never_replaces_a_newer_file(tmp_path: Path) -> None:
+    out = tmp_path / "drugs.json"
+    _file_dated(out, "2026-12-09")
+    before = out.read_text(encoding="utf-8")
+    r = runner.invoke(app, ["build-nadac", "--from-csv", str(write_csv(tmp_path / "n.csv", many_drugs(1000))), "--out", str(out)])
+    assert r.exit_code == 1 and "older" in r.output and "2026-12-02" in r.output and "2026-12-09" in r.output
+    assert out.read_text(encoding="utf-8") == before
+
+
+def test_the_same_or_a_newer_snapshot_replaces_the_file(tmp_path: Path) -> None:
+    out = tmp_path / "drugs.json"
+    for existing in ("2026-12-02", "2026-11-25"):
+        _file_dated(out, existing)
+        r = runner.invoke(app, ["build-nadac", "--from-csv", str(write_csv(tmp_path / "n.csv", many_drugs(1000))), "--out", str(out)])
+        assert r.exit_code == 0, r.output
+        assert json.loads(out.read_text(encoding="utf-8"))["count"] == 1000
+
+
+@pytest.mark.parametrize("existing", ["", "not json", "[]", '{"as_of": "soon"}', '{"as_of": "2026-13-45"}'])
+def test_an_unreadable_existing_file_does_not_block_the_build(tmp_path: Path, existing: str) -> None:
+    out = tmp_path / "drugs.json"
+    out.write_text(existing, encoding="utf-8")
+    r = runner.invoke(app, ["build-nadac", "--from-csv", str(write_csv(tmp_path / "n.csv", many_drugs(1000))), "--out", str(out)])
+    assert r.exit_code == 0, r.output
+
+
+def test_a_temp_directory_that_cannot_be_made_is_an_error_not_a_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*a: object, **k: object) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr("rxreality.build.tempfile.TemporaryDirectory", broken)
+    r = runner.invoke(app, ["build-nadac", "--out", str(tmp_path / "d.json")])
+    assert r.exit_code == 1 and r.output.startswith("Error: ") and "No space" in r.output

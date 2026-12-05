@@ -161,7 +161,7 @@
   // --- The data file (rule 4's reader; rule 12 uses it for the fixture too) ------------------------------------------
   // Throws an Error with a plain message; the page turns it into a designed state.
   // Own keys only: 'constructor' and 'toString' are not units or types.
-  function has(table, key) { return Object.prototype.hasOwnProperty.call(table, key); }
+  function has(table, key) { return typeof key === 'string' && Object.prototype.hasOwnProperty.call(table, key); }
 
   function validateDrugs(data) {
     function fail(msg) { throw new Error('drugs.json: ' + msg); }

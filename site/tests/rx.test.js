@@ -146,6 +146,8 @@ test('validateDrugs rejects inherited property names and impossible dates', () =
   bad((f) => { f.drugs[0].t = 'toString'; }, /type/);
   bad((f) => { f.drugs[0].t = '__proto__'; }, /type/);
   bad((f) => { f.drugs[0].u = 'constructor'; }, /unit/);
+  bad((f) => { f.drugs[0].u = ['EA']; }, /unit/);
+  bad((f) => { f.drugs[0].t = ['G']; }, /type/);
   bad((f) => { f.as_of = '2026-02-30'; }, /as_of/);
   bad((f) => { f.as_of = '2026-04-31'; }, /as_of/);
   const leap = JSON.parse(JSON.stringify(FIXTURE)); leap.as_of = '2028-02-29';
