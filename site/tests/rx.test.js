@@ -465,9 +465,12 @@ test('aiReplyOk rejects prices written without a currency sign, percentages, cen
   const d = byName('ELIQUIS 5 MG TABLET');
   const ok = 'Hi Dr. [NAME], could you renew ELIQUIS 5 MG TABLET for 60 tablets? Thank you.';
   assert.equal(RX.aiReplyOk(ok, d).ok, true, 'a quantity is not a price');
+  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], my cost for ELIQUIS 5 MG TABLET (60 tablets) is high, could we find a cheaper option?', d).ok, true, 'a cost word next to a quantity is fine');
   [
     'Hi Dr. [NAME], ELIQUIS 5 MG TABLET costs about 40 cents a pill.',
     'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is a 90% saving for me, please renew.',
+    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is only twenty bucks for me, please renew.',
+    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is ten percent cheaper there, please renew.',
     'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is only 5.00 for 30, please renew it.',
     'Hi Dr. [NAME], ELIQUIS 5 MG TABLET costs 450 a month, please renew it.',
     'Hi Dr. Smith, please renew ELIQUIS 5 MG TABLET for me. Thank you very much.',
@@ -498,4 +501,37 @@ test('describeLoadError shows no raw browser text: bad JSON, HTTP codes and unkn
   assert.ok(!/check your connection/i.test(e500.text), 'a server fault is not a connection problem');
   const other = RX.describeLoadError(new TypeError('Failed to fetch'), true);
   assert.ok(!/Failed to fetch/.test(other.text));
+});
+
+test('describeAiError never shows the browser message', () => {
+  assert.ok(!/secret detail/.test(RX.describeAiError(new Error('secret detail'))));
+  assert.match(RX.describeAiError({ name: 'NotAllowedError', message: 'x' }), /did not allow/);
+  assert.match(RX.describeAiError({ name: 'QuotaExceededError' }), /too long/);
+  assert.ok(RX.describeAiError(null).length > 10);
+});
+
+test('the genericWholesale in the saving line comes from calcPrices, like every other price', () => {
+  const d = byName('ELIQUIS 5 MG TABLET');
+  assert.equal(RX.cardModel(d, 45).saving.genericWholesale, RX.money(RX.calcPrices(d.gp, 45).wholesale));
+});
+
+test('quick-try chips (rule 12): each finds something in the sample, and the brand-vs-generic chip shows a saving', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'rx-reality', 'index.html'), 'utf8');
+  const chips = [...html.matchAll(/data-rx-q="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(chips.length, 4);
+  chips.forEach((q) => assert.ok(RX.searchView(D, q).total > 0, 'sample: ' + q));
+  const brand = RX.searchView(D, brandChipQuery(html)).shown[0];
+  assert.ok(RX.savingLine(RX.cardModel(brand, 30)), 'the Brand vs generic chip must show a saving');
+});
+
+function brandChipQuery(html) { return /data-rx-q="([^"]+)">Brand vs generic/.exec(html)[1]; }
+
+test('quick-try chips (rule 12) also find something in the real file when it is present', (t) => {
+  const real = path.join(__dirname, '..', '..', 'data', 'drugs.json');
+  if (!fs.existsSync(real)) return t.skip('data/drugs.json is not built');
+  const data = RX.validateDrugs(JSON.parse(fs.readFileSync(real, 'utf8')));
+  const html = fs.readFileSync(path.join(__dirname, '..', 'rx-reality', 'index.html'), 'utf8');
+  [...html.matchAll(/data-rx-q="([^"]+)"/g)].forEach((m) => assert.ok(RX.searchView(data.drugs, m[1]).total > 0, 'real: ' + m[1]));
+  const brand = RX.searchView(data.drugs, brandChipQuery(html)).shown[0];
+  assert.ok(RX.savingLine(RX.cardModel(brand, 30)), 'real: the Brand vs generic chip must show a saving');
 });

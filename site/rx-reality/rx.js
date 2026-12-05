@@ -250,7 +250,7 @@
       wholesale: money(prices.wholesale), fairCash: money(prices.fairCash),
       kind: drug.t, kindLabel: TYPE_LABELS[drug.t] || drug.t, otc: !!drug.otc,
       saving: pct == null ? null : {
-        pct: pct, genericWholesale: money(drug.gp * q), brandWholesale: money(prices.wholesale), genericPerUnit: unitPrice(drug.gp) + ' / ' + drug.u
+        pct: pct, genericWholesale: money(calcPrices(drug.gp, q).wholesale), brandWholesale: money(prices.wholesale), genericPerUnit: unitPrice(drug.gp) + ' / ' + drug.u
       },
       asOfNote: 'CMS NADAC' + (asOf ? ' as of ' + clean(asOf) : '') + ': what pharmacies pay on average, not a retail price.'
     };
@@ -313,7 +313,7 @@
   var AI_REPLY_MIN = 20;
   var NAME_SLOT = '[NAME]';
   // A currency sign or word, a percentage, cents, an amount like 5.00, or a cost word followed by a number.
-  var PRICE_WORDS = /[$\u20ac\u00a3%]|\busd\b|\bdollars?\b|\bcents?\b|\d+\.\d{2}\b|\b(?:cost|costs|costing|price|priced|pay|paying|charge|charged)\b[^.]{0,30}\d/;
+  var PRICE_WORDS = /[$\u20ac\u00a3%]|\busd\b|\bdollars?\b|\bbucks?\b|\bcents?\b|\bpercent(?:age)?\b|\d+\.\d{2}\b|\b(?:cost|costs|costing|price|priced|pay|paying|charge|charged)\b[^.]{0,20}?\b\d+\b(?!\s*(?:tablets?|capsules?|pills?|units?|mg|ml|gm|grams?|days?|doses?|refills?|months?\b))/;
 
   // Like clean(), but keeps line breaks (a message has paragraphs); at most one blank line in a row.
   function cleanBlock(text) {
@@ -346,6 +346,15 @@
     var rest = text.toLowerCase().split(name).join(' ');
     if (PRICE_WORDS.test(rest)) return { ok: false, why: 'The model mentioned a price, which it must not do.' };
     return { ok: true, text: text };
+  }
+
+  // Plain words for a model failure (S5): the browser's own message is never shown.
+  function describeAiError(err) {
+    var name = err && err.name;
+    if (name === 'NotAllowedError') return 'Chrome did not allow the on-device model here.';
+    if (name === 'NotSupportedError') return 'This browser or language is not supported by the on-device model.';
+    if (name === 'QuotaExceededError') return 'The request was too long for the on-device model.';
+    return 'Something went wrong on this device.';
   }
 
   // The doctor's name is only ever put in on this page, after the model has answered.
@@ -382,7 +391,7 @@
     typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit,
     cardModel: cardModel, describeLoadError: describeLoadError, formsView: formsView, savingLine: savingLine,
     reasonKey: reasonKey, handoff: handoff, copyText: copyText,
-    cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fillDoctorName: fillDoctorName, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
+    cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fillDoctorName: fillDoctorName, describeAiError: describeAiError, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = RX;

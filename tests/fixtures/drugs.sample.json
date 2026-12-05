@@ -1,7 +1,7 @@
 {
   "as_of": "2026-11-30",
   "source": "SAMPLE (illustrative numbers, not CMS data)",
-  "count": 8,
+  "count": 9,
   "drugs": [
     { "n": "ATORVASTATIN CALCIUM 20 MG TABLET", "u": "EA", "p": 0.04, "t": "G", "otc": false, "gp": null, "ndc": "00071015623" },
     { "n": "ELIQUIS 5 MG TABLET", "u": "EA", "p": 8.85, "t": "B", "otc": false, "gp": 0.35, "ndc": "00003089421" },
@@ -10,6 +10,7 @@
     { "n": "ACYCLOVIR 5% CREAM", "u": "GM", "p": 9.0, "t": "G", "otc": false, "gp": null, "ndc": "68682012005" },
     { "n": "ALBUTEROL SULFATE HFA 90 MCG INHALER", "u": "EA", "p": 24.5, "t": "B", "otc": false, "gp": 11.4, "ndc": "00173068220" },
     { "n": "LISINOPRIL 10 MG TABLET", "u": "EA", "p": 0.03, "t": "G", "otc": false, "gp": null, "ndc": "68180051301" },
+    { "n": "ABILIFY 10 MG TABLET", "u": "EA", "p": 18.6, "t": "B", "otc": false, "gp": 0.12, "ndc": "59148000813" },
     { "n": "OZEMPIC 0.25-0.5 MG/DOSE PEN", "u": "ML", "p": 310.75, "t": "B", "otc": false, "gp": null, "ndc": "00169413212" }
   ]
 }

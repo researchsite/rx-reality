@@ -51,3 +51,7 @@ an empty search, a search with no match. List these in every PR that changes the
 `scripts/publish-to-site.ps1` (dry run, then `-Apply`) copies `index.html`, `rx.css`, `rx.js`, `rx-app.js` and the real `data/drugs.json` into the site project's
 `rx-reality/` folder. The site's own job registers nav, sitemap and `llms.txt`. The Cloudflare cache may serve an old `rx.css`/`rx.js` for hours after a
 deploy: compare a plain `curl` of the live file with the repo copy, and ask the site owner to purge if they differ.
+
+## Cache version
+
+`index.html` loads `rx.css`, `rx.js` and `rx-app.js` with the same `?v=YYYYMMDD`. Change all three together whenever one of those files changes (a test checks they match, not that you bumped them), so a browser never mixes an old and a new file.

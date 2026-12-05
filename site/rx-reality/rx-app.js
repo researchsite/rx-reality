@@ -144,6 +144,7 @@
     S.qty = from == null ? RX.unitInfo(d.u).defaultQty : RX.qtyForUnit(S.qty, from, d.u);
     S.drug = d;
     $('rx-detail').hidden = false;
+    $('rx-hint').hidden = true;
     renderQtyControls();
     updateCard();
     onSelect();
@@ -169,7 +170,11 @@
       var n = Math.floor(Number(input.value));
       if (input.value !== '' && Number.isFinite(n) && n >= 1) setQty(n);
     });
-    input.addEventListener('change', function () { setQty(input.value); input.value = String(S.qty); });
+    input.addEventListener('change', function () {
+      if (input.value !== '') setQty(input.value);       // an emptied box keeps the quantity that was priced
+      input.value = String(S.qty);
+      updateCard();
+    });
     box.appendChild(input);
     box.appendChild(el('span', { className: 'rw-rx-qty-hint', id: 'rx-qty-hint' }, ''));
   }
@@ -223,11 +228,19 @@
   // Links and the two scripts (T5). The links only get an href after RX.safeUrl accepted them (rule 5).
   function renderTabs() {
     var box = $('rx-tabs');
-    box.textContent = '';
-    Object.keys(RX.PLAYBOOKS).forEach(function (key) {
-      var b = el('button', { type: 'button', className: 'rw-rx-tab' + (key === S.reason ? ' is-active' : ''), 'aria-pressed': key === S.reason ? 'true' : 'false' }, RX.PLAYBOOKS[key].label);
-      b.addEventListener('click', function () { S.reason = key; aiReset(); renderTabs(); renderHandoff(); });
-      box.appendChild(b);
+    var keys = Object.keys(RX.PLAYBOOKS);
+    if (box.children.length !== keys.length) {          // built once; later calls only move the highlight, so a focused tab keeps focus
+      box.textContent = '';
+      keys.forEach(function (key) {
+        var b = el('button', { type: 'button', className: 'rw-rx-tab', 'data-rx-reason': key }, RX.PLAYBOOKS[key].label);
+        b.addEventListener('click', function () { S.reason = key; aiReset(); renderTabs(); renderHandoff(); });
+        box.appendChild(b);
+      });
+    }
+    [].forEach.call(box.children, function (b) {
+      var on = b.getAttribute('data-rx-reason') === S.reason;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
 
@@ -337,7 +350,7 @@
     }).catch(function (e) {
       if (!aiGen.current(token) || (e && e.name === 'AbortError')) return;
       $('rx-ai-btn').disabled = false;
-      aiSay('The on-device model could not run (' + RX.clean(e && e.message) + '). The standard message above is unchanged.');
+      aiSay(RX.describeAiError(e) + ' The standard message above is unchanged.');
     });
   }
 
@@ -356,6 +369,7 @@
     S.reason = RX.DEFAULT_REASON;
     S.drug = null;
     $('rx-detail').hidden = true;
+    $('rx-hint').hidden = false;
     aiReset();
     if (!S.data) load(); else render();     // while nothing is loaded, Clear starts a fresh load and drops the old one (rule 8)
     $('rx-search').focus();
@@ -368,7 +382,7 @@
 
   $('rx-doc-name').addEventListener('input', function () { if (S.drug) { renderHandoff(); if (S.aiRaw) showAi(); } });
   $('rx-ai-btn').addEventListener('click', runAi);
-  $('rx-ai-reset').addEventListener('click', aiReset);
+  $('rx-ai-reset').addEventListener('click', function () { aiReset(); $('rx-ai-btn').focus(); });
   [].forEach.call(document.querySelectorAll('[data-rx-copy]'), function (b) {
     b.addEventListener('click', function () { copyFrom(b); });
     b.addEventListener('blur', function () { if (b.hasAttribute('data-rx-label')) b.textContent = b.getAttribute('data-rx-label'); });

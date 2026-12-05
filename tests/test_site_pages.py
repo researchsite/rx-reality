@@ -110,6 +110,12 @@ def test_every_rx_id_string_in_the_app_exists_in_the_page() -> None:
         assert target in ids, target
 
 
+def test_ids_the_code_creates_are_really_created_there() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    for created in CREATED_BY_THE_CODE:
+        assert f"id: '{created}'" in app or f"id: '{created}'," in app, created
+
+
 def test_the_three_page_files_share_one_cache_version() -> None:
     """A browser holding an old rx.js next to a new rx-app.js breaks the page: all three carry the same ?v=."""
     html = (PAGE / "index.html").read_text(encoding="utf-8")
