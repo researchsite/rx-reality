@@ -386,12 +386,12 @@
   // `codes` are NCPDP reject codes as pharmacies see them; `words` are phrases that appear in the message text.
   // `reason` is the PLAYBOOKS script that fits, or null when no script helps (then the card says what to ask instead).
   var DENIALS = [
-    { id: 'prior-auth', codes: ['75'], words: [/prior auth/i, /pre-?auth/i, /\bPA\b/, /authorization (?:is )?required/i],
+    { id: 'prior-auth', codes: ['75'], words: [/prior auth/i, /pre-?auth/i, /\bPA\s+(?:is\s+)?(?:required|needed|denied)/i, /authorization (?:is )?required/i],
       title: 'Prior authorization needed',
       plain: 'Your plan will pay only after your doctor gets its approval first. Nothing is wrong with the prescription. The pharmacy cannot bill the plan until the doctor\'s office sends the plan a request, which can take a few days.',
       ask: ['Can I have a few days\' supply now, or what is the cash price today?', 'Can you tell my doctor\'s office that the plan needs a prior authorization, and what the plan\'s fax or phone number is?'],
       reason: 'prior-auth' },
-    { id: 'not-covered', codes: ['70'], words: [/(?<!patient )not covered/i, /non-?formulary/i, /not on (?:the )?formulary/i, /plan exclusion/i, /benefit exclusion/i, /excluded/i],
+    { id: 'not-covered', codes: ['70'], words: [/(?<!(?:patient|member)(?: is| was)? )not covered/i, /non-?formulary/i, /not on (?:the )?formulary/i, /plan exclusion/i, /benefit exclusion/i, /excluded/i],
       title: 'This drug is not on your plan\'s list',
       plain: 'Your plan does not pay for this particular drug (it is "non-formulary" or excluded). A different drug, or a generic version, may be covered. Your doctor can also ask the plan for an exception.',
       ask: ['Is there a generic or a covered alternative for this?', 'What is the cash price compared with my plan\'s cost for a covered option?'],
@@ -416,7 +416,7 @@
       plain: 'This is not really an insurance denial. A safety check flagged something, such as two drugs that interact or two drugs that do the same job. The pharmacist has to review it, and often only needs to call your doctor.',
       ask: ['What did the safety check find?', 'Can you call my doctor to confirm it is fine, and fill it after that?'],
       reason: null },
-    { id: 'coverage', codes: ['65', '67', '68', '69'], words: [/not covered patient/i, /patient (?:is )?not covered/i, /coverage (?:has )?(?:terminated|expired|ended|inactive)/i, /\binactive\b/i, /not eligible/i, /eligibility/i, /member not found/i, /filled (?:before|after) coverage/i],
+    { id: 'coverage', codes: ['65', '67', '68', '69'], words: [/not covered patient/i, /(?:patient|member) (?:is |was )?not covered/i, /coverage (?:has )?(?:terminated|expired|ended|inactive)/i, /\binactive\b/i, /not eligible/i, /eligibility/i, /member not found/i, /filled (?:before|after) coverage/i],
       title: 'The plan says you are not covered right now',
       plain: 'The plan does not show active coverage for you on this date. It can be a lapsed policy, a new plan the pharmacy does not have yet, or a typo in your member ID.',
       ask: ['Can you check my member ID and date of birth against my card?', 'Can you run it with my newest card? Meanwhile, what is the cash price today?'],
@@ -426,7 +426,7 @@
       plain: 'The plan says a different insurance (for example Medicare, Medicaid or a second plan) pays first. The pharmacy has to bill that one before this plan.',
       ask: ['Which insurer does the plan say should be billed first?', 'Can you bill that one, then this plan for what is left?'],
       reason: null },
-    { id: 'paperwork', codes: [], words: [/\bM\/I\b/i, /missing/i, /invalid/i, /not on file/i],
+    { id: 'paperwork', codes: [], words: [/\bM\/I\b/i, /\b(?:missing|invalid)\b[^.]{0,30}\b(?:id|npi|number|field|data|information|info|code|date|dob)\b/i, /not on file/i],
       title: 'A detail on the claim is missing or wrong',
       plain: 'The claim had a missing or wrong detail (such as the doctor\'s ID, the drug code or your birth date). This is usually a paperwork fix the pharmacy can make with a phone call, not a refusal to pay.',
       ask: ['Which detail was missing or wrong, and can you correct it now?', 'Do you need anything from me or from my doctor\'s office?'],
@@ -537,8 +537,24 @@
 
   // Words for matching: lower case, "20mg" -> "20 mg", plural -> singular ("tablets" -> "tablet").
   function scanWords(text) {
-    return clean(text).toLowerCase().replace(/(\d)([a-z])/g, '$1 $2').replace(/[^a-z0-9.%\/ ]+/g, ' ').split(/\s+/).filter(Boolean)
+    return clean(text).toLowerCase().replace(/\.(?=\s|$)/g, '').replace(/(\d)([a-z])/g, '$1 $2').replace(/[^a-z0-9.%\/ ]+/g, ' ').split(/\s+/).filter(Boolean)
       .map(function (w) { return w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w; }).join(' ');
+  }
+
+  // Every number in the query ("20", "0.5") must appear as a whole number in the name: "5" is not "2.5", "15" or "50".
+  function numbersAgree(query, name) {
+    var lower = String(name).toLowerCase();
+    return (query.match(/\d+(?:\.\d+)?/g) || []).every(function (n) {
+      return new RegExp('(^|[^0-9.])' + n.replace('.', '\\.') + '([^0-9.]|$)').test(lower);
+    });
+  }
+
+  // The quantity to price for a picked medicine. Only a count of tablets, capsules or units (unit EA) is used; for grams and millilitres the
+  // prescription's number may be a tube or a pen, so the person sets the amount (a wrong amount would be a wrong price, rule 1).
+  function scanQuantity(drug, scan) {
+    if (scan.quantity === null || scan.quantity === undefined) return { qty: null, note: 'The prescription gave no quantity, so set it yourself.' };
+    if (drug.u !== 'EA') return { qty: null, note: 'This one is priced per ' + (drug.u === 'GM' ? 'gram' : 'millilitre') + '. The prescription says ' + scan.quantity + ', which may be a tube or a pen, so set the real amount in ' + unitInfo(drug.u).label + ' yourself.' };
+    return { qty: scan.quantity, note: '' };
   }
 
   // Candidate medicines for a scan, most specific first: name + strength + form, then name + strength, then the name alone.
@@ -551,7 +567,7 @@
       var q = scanWords(tries[i].join(' '));
       if (!q || seen[q]) continue;
       seen[q] = true;
-      var found = rankSearch(drugs, q, 5);
+      var found = rankSearch(drugs, q, Infinity).filter(function (d) { return numbersAgree(q, d.n); }).slice(0, 5);
       if (found.length) return { query: q, matches: found, exact: !!scan.strength && i <= 3 };
     }
     return { query: scanWords(scan.drug), matches: [], exact: false };
@@ -585,7 +601,7 @@
     typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit, parseQty: parseQty,
     cardModel: cardModel, describeLoadError: describeLoadError, formsView: formsView, savingLine: savingLine,
     costPlusTerm: costPlusTerm, DENIALS: DENIALS, DENIAL_EXAMPLES: DENIAL_EXAMPLES, explainDenial: explainDenial,
-    SCAN_SCHEMA: SCAN_SCHEMA, SAMPLE_SCAN: SAMPLE_SCAN, scanPrompt: scanPrompt, parseScan: parseScan, matchScan: matchScan, scanWords: scanWords,
+    scanQuantity: scanQuantity, SCAN_SCHEMA: SCAN_SCHEMA, SAMPLE_SCAN: SAMPLE_SCAN, scanPrompt: scanPrompt, parseScan: parseScan, matchScan: matchScan, scanWords: scanWords,
     reasonKey: reasonKey, handoff: handoff, copyText: copyText,
     cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fillDoctorName: fillDoctorName, describeAiError: describeAiError, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
   };

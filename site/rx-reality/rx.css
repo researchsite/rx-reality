@@ -41,6 +41,7 @@
 .rw-rx-scan-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .rw-rx-scan-note { font-size: 0.8rem; color: var(--rw-text-muted); margin: 0.4rem 0 0.6rem; max-width: 72ch; }
 .rw-rx-scan-out { margin-top: 0.5rem; padding: 0.8rem 0.9rem; border: 1px solid var(--rw-border); border-left: 3px solid var(--rw-indigo); border-radius: var(--rw-r); background: var(--rw-bg-alt); font-size: 0.88rem; }
+.rw-rx-scan-out:empty { margin: 0; padding: 0; border: 0; }
 .rw-rx-scan-out p { margin: 0 0 0.4rem; }
 .rw-rx-scan-pick { display: grid; gap: 0.35rem; margin-top: 0.5rem; }
 .rw-rx-scan-pick button { min-height: 44px; display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.4rem 0.7rem; border: 1px solid var(--rw-border); border-radius: var(--rw-r-sm); background: var(--rw-card); color: var(--rw-text); font-size: 0.83rem; text-align: left; cursor: pointer; }

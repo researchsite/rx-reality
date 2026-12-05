@@ -30,6 +30,7 @@
   var aiCtl = null;
   var scanGen = RX.generation();      // a newer scan, another file or Clear makes an older read stale (rule 8)
   var scanCtl = null;
+  var denyNotes = [];                 // "pick a medicine first" notes of the insurance cards, cleared once a medicine is picked
   var scanReady = false;              // the on-device model can read pictures
   var SCAN_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'image' }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
   var MAX_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -61,6 +62,7 @@
 
   function ready(data) {
     aiReset();                                    // an old model call must not draw over the new file
+    scanClear();                                  // and neither may an old scan, whose pick buttons hold rows of the old file
     S.data = data;
     S.drug = null;                                // a selection of the old file must not outlive it
     $('rx-detail').hidden = true;
@@ -223,7 +225,7 @@
 
   // Hooks the later tickets fill in (other forms, scripts, links, on-device AI).
   function onReady() { checkAi(); checkScan(); }
-  function onSelect() { aiReset(); renderForms(); renderTabs(); renderHandoff(); }
+  function onSelect() { denyNotes.forEach(function (n) { n.textContent = ''; }); denyNotes = []; aiReset(); renderForms(); renderTabs(); renderHandoff(); }
   function onCard(m) { renderSaving(m); }
 
   // Other forms of the same medicine (T4): each in its own unit; picking one selects it and keeps a sensible quantity.
@@ -251,7 +253,7 @@
       box.textContent = '';
       keys.forEach(function (key) {
         var b = el('button', { type: 'button', className: 'rw-rx-tab', 'data-rx-reason': key }, RX.PLAYBOOKS[key].label);
-        b.addEventListener('click', function () { S.reason = key; aiReset(); renderTabs(); renderHandoff(); });
+        b.addEventListener('click', function () { setReason(key); });
         box.appendChild(b);
       });
     }
@@ -260,6 +262,13 @@
       b.classList.toggle('is-active', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
+  }
+
+  function setReason(key) {
+    S.reason = key;
+    aiReset();
+    renderTabs();
+    renderHandoff();
   }
 
   function setLink(id, safe) {
@@ -408,9 +417,8 @@
         var note = el('p', { className: 'rw-rx-qty-hint' }, '');
         var b = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'Show the script for this');
         b.addEventListener('click', function () {
-          S.reason = m.reason;
-          if (!S.drug) { note.textContent = 'Pick a medicine below first. The script will use this reason.'; $('rx-search').focus(); return; }
-          aiReset(); renderTabs(); renderHandoff();
+          if (!S.drug) { S.reason = m.reason; note.textContent = 'Pick a medicine below first. The script will use this reason.'; denyNotes.push(note); $('rx-search').focus(); return; }
+          setReason(m.reason);
           $('rx-tabs').scrollIntoView({ block: 'center' });
         });
         card.appendChild(b);
@@ -425,7 +433,6 @@
   function scanSay(text) {
     var out = $('rx-scan-out');
     out.textContent = '';
-    out.hidden = false;
     out.appendChild(el('p', {}, text));
   }
 
@@ -453,9 +460,9 @@
       var img = new Image();
       img.onload = function () {
         var canvas = document.createElement('canvas');
-        canvas.width = 800;
-        canvas.height = 1000;
-        canvas.getContext('2d').drawImage(img, 0, 0, 800, 1000);
+        canvas.width = img.naturalWidth || 800;
+        canvas.height = img.naturalHeight || 1000;
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
         createImageBitmap(canvas).then(resolve, reject);
       };
       img.onerror = function () { reject(fileError('The sample picture could not be loaded.')); };
@@ -481,12 +488,11 @@
 
   function scanClear() {
     scanCancel();
-    $('rx-scan-out').hidden = true;
     $('rx-scan-out').textContent = '';
   }
 
   function runScan(source) {
-    if (!S.data) return;
+    if (!S.data) { scanSay('The price file is not loaded yet. Wait for it, or press Try again above.'); return; }
     scanCancel();
     var token = scanGen.next();
     var ctl = scanCtl = new AbortController();
@@ -502,7 +508,8 @@
       renderScan(parsed.scan, r.demo);
     }).catch(function (e) {
       if (!scanGen.current(token) || (e && e.name === 'AbortError')) return;
-      scanSay((e && e.name === 'ScanFileError' ? e.message : RX.describeAiError(e)) + ' You can still type the medicine in the search box.');
+      var why = e && e.name === 'ScanFileError' ? e.message : e && e.name === 'NotAllowedError' ? 'Chrome needs a fresh click to start the model. Press "Scan my prescription" again.' : RX.describeAiError(e);
+      scanSay(why + ' You can still type the medicine in the search box.');
     });
   }
 
@@ -512,32 +519,33 @@
     var said = [[scan.drug, scan.strength, scan.form].filter(Boolean).join(' '), scan.quantity ? 'quantity ' + scan.quantity : 'no quantity found']
       .concat(scan.days ? [scan.days + ' days'] : [], scan.directions ? [scan.directions] : []).join(' · ');
     out.textContent = '';
-    out.hidden = false;
     out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '), said]));
     if (demo) out.appendChild(el('p', { className: 'rw-rx-muted' }, 'The on-device model is not available in this browser, so this is the answer printed on the sample, not read by AI. In Chrome with built-in AI, the model reads the picture.'));
     if (!m.matches.length) {
       out.appendChild(el('p', {}, 'Nothing in the NADAC file matches "' + m.query + '". Try the generic name, or the first word, in the search box.'));
       return;
     }
-    out.appendChild(el('p', {}, (m.exact ? 'Pick the medicine' : 'No exact strength or form match. These share the name; pick the right one') +
-      (scan.quantity ? ' to price ' + scan.quantity + ':' : '. The prescription gave no quantity, so set it yourself:')));
+    out.appendChild(el('p', {}, (m.exact ? 'Pick the medicine to price' : 'No exact strength or form match. These share the name; pick the right one to price') +
+      (scan.quantity ? ' ' + scan.quantity + ' of it:' : ':')));
     var list = el('div', { className: 'rw-rx-scan-pick' });
     m.matches.forEach(function (d) {
       var b = el('button', { type: 'button' }, [el('span', {}, RX.clean(d.n)), el('span', { className: 'rw-rx-mono' }, RX.unitPrice(d.p) + ' / ' + d.u)]);
-      b.addEventListener('click', function () { selectWith(d, scan.quantity); });
+      b.addEventListener('click', function () { selectWith(d, RX.scanQuantity(d, scan)); });
       list.appendChild(b);
     });
     out.appendChild(list);
   }
 
-  // Select a medicine and price the quantity the doctor wrote (null keeps the unit's default).
-  function selectWith(d, qty) {
+  // Select a medicine and price the quantity the doctor wrote when it is a plain count (RX.scanQuantity); otherwise say what to set.
+  function selectWith(d, q) {
     select(d);
-    if (qty) {
-      setQty(qty);
+    if (q.qty) {
+      setQty(q.qty);
       var box = $('rx-qty-custom');
       if (box) box.value = String(S.qty);
     }
+    var hint = $('rx-qty-hint');
+    if (hint && q.note) hint.textContent = q.note;
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -577,7 +585,7 @@
     $('rx-deny-chips').appendChild(b);
   });
   $('rx-scan-btn').addEventListener('click', function () {
-    if (!S.data) return;
+    if (!S.data) { scanSay('The price file is not loaded yet. Wait for it, or press Try again above.'); return; }
     if (!scanReady) { scanSay('Reading a photo needs Chrome with its built-in AI model, which is not available here. Type the medicine and the quantity instead, or press "Try a sample prescription" to see how it works.'); return; }
     $('rx-scan-file').click();
   });

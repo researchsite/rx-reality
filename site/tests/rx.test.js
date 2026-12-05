@@ -740,3 +740,46 @@ test('the sample prescription (rule 12): its answer matches the text printed on 
 test('the sample path is one variable (S3)', () => {
   assert.equal(RX.paths.sample, './sample-prescription.svg');
 });
+
+// ---- review of the scan / insurance-message commit -----------------------------------------------------------------------
+
+test('matchScan: a strength is a whole number: warfarin 5 mg does not match 2.5, 7.5, 15 or 50', () => {
+  const rows = ['WARFARIN 2.5 MG TABLET', 'WARFARIN 5 MG TABLET', 'WARFARIN 7.5 MG TABLET', 'WARFARIN 15 MG TABLET', 'WARFARIN 50 MG TABLET'].map(plain);
+  const m = RX.matchScan(rows, { drug: 'Warfarin', strength: '5 mg', form: 'tablet' });
+  assert.deepEqual(m.matches.map((d) => d.n), ['WARFARIN 5 MG TABLET']);
+  assert.equal(m.exact, true);
+  const half = RX.matchScan(rows, { drug: 'Warfarin', strength: '2.5mg.', form: 'tablets.' });
+  assert.deepEqual(half.matches.map((d) => d.n), ['WARFARIN 2.5 MG TABLET'], 'a trailing full stop from the model is dropped');
+});
+
+test('matchScan: without a strength nothing is called exact', () => {
+  const rows = [plain('WARFARIN 5 MG TABLET'), plain('WARFARIN 10 MG TABLET')];
+  const m = RX.matchScan(rows, { drug: 'Warfarin', strength: '', form: '' });
+  assert.equal(m.exact, false);
+  assert.equal(m.matches.length, 2);
+});
+
+test('scanQuantity: a count of tablets is used; grams and millilitres are not (a tube or a pen is not 1 g)', () => {
+  const ea = byName('LISINOPRIL 10 MG TABLET'), gm = byName('ACYCLOVIR 5% OINTMENT'), ml = byName('OZEMPIC 0.25-0.5 MG/DOSE PEN');
+  assert.deepEqual(RX.scanQuantity(ea, { quantity: 90 }), { qty: 90, note: '' });
+  const g = RX.scanQuantity(gm, { quantity: 1 });
+  assert.equal(g.qty, null);
+  assert.match(g.note, /per gram.*tube or a pen/);
+  assert.match(RX.scanQuantity(ml, { quantity: 1 }).note, /millilitre/);
+  assert.equal(RX.scanQuantity(ea, { quantity: null }).qty, null);
+  assert.match(RX.scanQuantity(ea, { quantity: null }).note, /no quantity/);
+  assert.equal(RX.scanQuantity(ea, {}).qty, null);
+});
+
+test('explainDenial: "patient is not covered" is the coverage card only; a state abbreviation is not prior authorization', () => {
+  const ids = (t) => RX.explainDenial(t).matches.map((m) => m.id);
+  assert.deepEqual(ids('Reject 65: Patient is not covered'), ['coverage']);
+  assert.deepEqual(ids('Member was not covered on this date'), ['coverage']);
+  assert.deepEqual(ids('Drug not covered by plan'), ['not-covered']);
+  assert.deepEqual(ids('Pharmacy in Pittsburgh, PA: refill too soon'), ['refill-too-soon']);
+  assert.deepEqual(ids('PA required'), ['prior-auth']);
+  assert.deepEqual(ids('PA is needed'), ['prior-auth']);
+  assert.deepEqual(ids('Prescription invalid, missing refills'), []);
+  assert.deepEqual(ids('missing prescriber ID'), ['paperwork']);
+  assert.deepEqual(ids('M/I Prescriber ID'), ['paperwork']);
+});
