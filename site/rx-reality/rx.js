@@ -149,13 +149,17 @@
   var COST_PLUS_URL = 'https://www.costplusdrugs.com/medications/';
 
   // --- Scripts (FR-3.4, rule 9) --------------------------------------------------------------------------------------
+  // Put values into [SLOT] markers as plain text: split/join, never String.replace with a string (it would act on $&, $1, $` in a name).
+  function fill(template, values) {
+    return Object.keys(values).reduce(function (t, k) { return t.split('[' + k + ']').join(values[k]); }, template);
+  }
   function pharmacistScript(reason, drug) {
     var p = PLAYBOOKS[reason] || PLAYBOOKS['prior-auth'];
-    return p.pharm.replace(/\[DRUG\]/g, clean(drug.n));
+    return fill(p.pharm, { DRUG: clean(drug.n) });
   }
   function doctorMessage(reason, drug, name) {
     var p = PLAYBOOKS[reason] || PLAYBOOKS['prior-auth'];
-    return p.doc.replace(/\[DRUG\]/g, clean(drug.n)).replace(/\[NAME\]/g, clean(name) || '[Name]');
+    return fill(p.doc, { DRUG: clean(drug.n), NAME: clean(name) || '[Name]' });
   }
 
   // --- The data file (rule 4's reader; rule 12 uses it for the fixture too) ------------------------------------------
@@ -308,6 +312,8 @@
   var AI_REPLY_MAX = 1200;
   var AI_REPLY_MIN = 20;
   var NAME_SLOT = '[NAME]';
+  // A currency sign or word, a percentage, cents, an amount like 5.00, or a cost word followed by a number.
+  var PRICE_WORDS = /[$\u20ac\u00a3%]|\busd\b|\bdollars?\b|\bcents?\b|\d+\.\d{2}\b|\b(?:cost|costs|costing|price|priced|pay|paying|charge|charged)\b[^.]{0,30}\d/;
 
   // Like clean(), but keeps line breaks (a message has paragraphs); at most one blank line in a row.
   function cleanBlock(text) {
@@ -323,7 +329,7 @@
       'Keep the medicine name exactly as written here: ' + clean(drug.n) + '.',
       'Do not mention any price, cost figure, dollar amount or percentage. Do not add medical advice.',
       'Situation: ' + PLAYBOOKS[key].label + '. Quantity discussed: ' + q + ' ' + unitInfo(drug.u).label + '.',
-      'Starting message: ' + PLAYBOOKS[key].doc.replace(/\[DRUG\]/g, clean(drug.n)).replace(/\[NAME\]/g, NAME_SLOT),
+      'Starting message: ' + fill(PLAYBOOKS[key].doc, { DRUG: clean(drug.n), NAME: NAME_SLOT }),
       note ? 'The patient also wants to say: ' + clean(note).slice(0, AI_NOTE_MAX) : ''
     ].filter(Boolean).join('\n');
   }
@@ -333,8 +339,12 @@
   function aiReplyOk(raw, drug) {
     var text = cleanBlock(raw).slice(0, AI_REPLY_MAX);
     if (text.length < AI_REPLY_MIN) return { ok: false, why: 'The model returned nothing usable.' };
-    if (/[$\u20ac\u00a3]|\bUSD\b|\bdollars?\b/i.test(text)) return { ok: false, why: 'The model mentioned a price, which it must not do.' };
-    if (text.toLowerCase().indexOf(clean(drug.n).toLowerCase()) === -1) return { ok: false, why: 'The model changed the medicine name.' };
+    var name = clean(drug.n).toLowerCase();
+    if (text.toLowerCase().indexOf(name) === -1) return { ok: false, why: 'The model changed the medicine name.' };
+    if (text.indexOf(NAME_SLOT) === -1) return { ok: false, why: 'The model dropped the greeting.' };
+    // Rule 7: no price, however it is written. The medicine's own name is taken out first: it contains digits ("5 MG").
+    var rest = text.toLowerCase().split(name).join(' ');
+    if (PRICE_WORDS.test(rest)) return { ok: false, why: 'The model mentioned a price, which it must not do.' };
     return { ok: true, text: text };
   }
 
@@ -349,8 +359,15 @@
     var msg = clean(err && err.message);
     if (online === false) return { title: 'You are offline', text: 'Reconnect to load the price file, then try again.' };
     if (/^drugs\.json:/.test(msg)) return { title: 'The price file is not valid', text: msg + '. Nothing is shown rather than a wrong price.' };
-    if (/HTTP 404/.test(msg)) return { title: 'The price file is missing', text: 'It should be next to this page. Try again in a few minutes.' };
-    return { title: 'The price file could not be loaded', text: (msg || 'Unknown problem') + '. Check your connection and try again.' };
+    var http = /^HTTP (\d{3})$/.exec(msg);
+    if (http) {
+      var code = Number(http[1]);
+      if (code === 404) return { title: 'The price file is missing', text: 'It should be next to this page. Try again in a few minutes.' };
+      if (code >= 500) return { title: 'The price server is having a problem', text: 'This is on the server side, not your connection. Try again later.' };
+      return { title: 'The price file is not available', text: 'The server would not hand it over. Try again later.' };
+    }
+    if (err && err.name === 'SyntaxError') return { title: 'The price file is damaged', text: 'It could not be read as price data. Nothing is shown rather than a wrong price. Try again later.' };
+    return { title: 'The price file could not be loaded', text: 'Something went wrong while loading it. Check your connection and try again.' };
   }
 
   var RX = {

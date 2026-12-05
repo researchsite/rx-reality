@@ -37,7 +37,7 @@ def test_page_area_is_a_div_not_main() -> None:
 
 def test_page_uses_the_live_sites_relative_paths() -> None:
     text = (PAGE / "index.html").read_text(encoding="utf-8")
-    for needed in ('href="../includes/brand.css"', 'src="../includes/rw-nav.js', 'src="../includes/rw-footer.js', 'href="./rx.css"', 'src="./rx.js"', 'src="./rx-app.js"'):
+    for needed in ('href="../includes/brand.css"', 'src="../includes/rw-nav.js', 'src="../includes/rw-footer.js', 'href="./rx.css?v=', 'src="./rx.js?v=', 'src="./rx-app.js?v='):
         assert needed in text, needed
     assert 'id="rw-nav"' in text and 'id="rw-footer"' in text
 
@@ -97,6 +97,25 @@ def test_every_id_the_code_reads_exists_in_the_page() -> None:
         text = (PAGE / name).read_text(encoding="utf-8")
         for used in set(re.findall(r"\$\('([a-z0-9-]+)'\)", text)):
             assert used in ids, f"{name}: {used}"
+
+
+def test_every_rx_id_string_in_the_app_exists_in_the_page() -> None:
+    """Ids reach the code as strings (setLink('rx-link-...'), data-rx-copy, show(...)), not only as $('id'): a typo must fail here."""
+    html = (PAGE / "index.html").read_text(encoding="utf-8")
+    ids = set(re.findall(r'(?<![\w-])id="([^"]+)"', html)) | CREATED_BY_THE_CODE
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    for used in set(re.findall(r"'(rx-[a-z0-9-]+)'", app)):
+        assert used in ids, used
+    for target in set(re.findall(r'data-rx-copy="([^"]+)"', html)):
+        assert target in ids, target
+
+
+def test_the_three_page_files_share_one_cache_version() -> None:
+    """A browser holding an old rx.js next to a new rx-app.js breaks the page: all three carry the same ?v=."""
+    html = (PAGE / "index.html").read_text(encoding="utf-8")
+    versions = set(re.findall(r'(?:href|src)="\./rx(?:-app)?\.(?:css|js)\?v=(\d+)"', html))
+    assert len(versions) == 1, versions
+    assert len(re.findall(r'\./rx(?:-app)?\.(?:css|js)\?v=', html)) == 3
 
 
 def test_inputs_built_by_the_code_are_masked_from_analytics_too() -> None:

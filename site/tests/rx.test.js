@@ -437,14 +437,14 @@ test('aiReplyOk rejects empty, too short, price-stating and name-changing replie
 
 test('aiReplyOk cuts a huge reply and the name check ignores case', () => {
   const d = byName('ELIQUIS 5 MG TABLET');
-  const r = RX.aiReplyOk('Please renew eliquis 5 mg tablet. ' + 'a'.repeat(5000), d);
+  const r = RX.aiReplyOk('Hi Dr. [NAME], please renew eliquis 5 mg tablet. ' + 'a'.repeat(5000), d);
   assert.equal(r.ok, true);
   assert.equal(r.text.length, 1200);
 });
 
 test('aiReplyOk never lets markup through as anything but text (a string is returned, nothing is parsed)', () => {
   const d = plain('SAFE 1 MG TABLET');
-  const r = RX.aiReplyOk('<img src=x onerror=alert(1)> SAFE 1 MG TABLET please', d);
+  const r = RX.aiReplyOk('<img src=x onerror=alert(1)> Hi Dr. [NAME], SAFE 1 MG TABLET please', d);
   assert.equal(typeof r.text, 'string');
 });
 
@@ -457,4 +457,45 @@ test('fillDoctorName puts the name in after the model answered, and falls back t
 test('cleanBlock keeps paragraphs, drops control and bidi characters and collapses blank runs', () => {
   assert.equal(RX.cleanBlock('a  b\n\n\n\nc‮\u0007 d'), 'a b\n\nc d');
   assert.equal(RX.cleanBlock(null), '');
+});
+
+// ---- Review round 1 of the page: tests that failed before the fixes -------------------------------------------------
+
+test('aiReplyOk rejects prices written without a currency sign, percentages, cents, and replies that lost the [NAME] slot', () => {
+  const d = byName('ELIQUIS 5 MG TABLET');
+  const ok = 'Hi Dr. [NAME], could you renew ELIQUIS 5 MG TABLET for 60 tablets? Thank you.';
+  assert.equal(RX.aiReplyOk(ok, d).ok, true, 'a quantity is not a price');
+  [
+    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET costs about 40 cents a pill.',
+    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is a 90% saving for me, please renew.',
+    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is only 5.00 for 30, please renew it.',
+    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET costs 450 a month, please renew it.',
+    'Hi Dr. Smith, please renew ELIQUIS 5 MG TABLET for me. Thank you very much.',
+    'Hi Dr. [Name], please renew ELIQUIS 5 MG TABLET for me. Thank you very much.'
+  ].forEach((t) => assert.equal(RX.aiReplyOk(t, d).ok, false, t));
+});
+
+test('replacement patterns in a name ($&, $1, $`) are plain text in every script and prompt', () => {
+  const d = byName('LISINOPRIL 10 MG TABLET');
+  const doc = RX.handoff(d, 'prior-auth', "O$&Neil $1 $` $'").doc;
+  assert.ok(doc.includes("Dr. O$&Neil $1 $` $'"), doc);
+  const weird = plain('A$&B $1 TABLET');
+  assert.ok(RX.handoff(weird, 'prior-auth', 'Lee').doc.includes('A$&B $1 TABLET'));
+  assert.ok(RX.handoff(weird, 'high-copay', 'Lee').pharm.length > 0);
+  assert.ok(RX.aiPrompt('prior-auth', weird, 30, '').includes('A$&B $1 TABLET'));
+  assert.ok(RX.aiPrompt('prior-auth', weird, 30, '').includes('Hi Dr. [NAME]'));
+});
+
+test('describeLoadError shows no raw browser text: bad JSON, HTTP codes and unknown errors get plain words', () => {
+  const html = new SyntaxError('Unexpected token \'<\', "<!DOCTYPE "... is not valid JSON');
+  const a = RX.describeLoadError(html, true);
+  assert.ok(!/DOCTYPE|Unexpected|token/.test(a.title + a.text));
+  assert.match(a.title, /damaged|not valid|could not be read/);
+  const e403 = RX.describeLoadError(new Error('HTTP 403'), true);
+  assert.ok(!/HTTP 403/.test(e403.text) && e403.title.length > 5);
+  const e500 = RX.describeLoadError(new Error('HTTP 503'), true);
+  assert.match(e500.text, /server|later/);
+  assert.ok(!/check your connection/i.test(e500.text), 'a server fault is not a connection problem');
+  const other = RX.describeLoadError(new TypeError('Failed to fetch'), true);
+  assert.ok(!/Failed to fetch/.test(other.text));
 });

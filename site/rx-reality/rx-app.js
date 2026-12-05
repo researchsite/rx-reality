@@ -4,6 +4,12 @@
 (function () {
   'use strict';
   var RX = window.RX;
+  if (!RX || !RX.generation) {                    // an old cached rx.js next to this file: say so instead of a blank page
+    var box = document.getElementById('rx-state');
+    box.hidden = false;
+    box.textContent = 'The page files are out of date. Reload the page (Ctrl+F5) to fix this.';
+    return;
+  }
   var el = RX.el;
   function $(id) { return document.getElementById(id); }
 
@@ -32,22 +38,30 @@
     RX.state($('rx-state'), 'Loading prices', 'Reading the weekly CMS NADAC file.');
     RX.loadDrugs(ctl.signal).then(function (data) {
       if (!loadGen.current(token)) return;
-      S.data = data;
-      $('rx-state').hidden = true;
-      $('rx-asof').textContent = 'CMS NADAC as of ' + RX.clean(data.as_of);
-      $('rx-kpi-count').textContent = data.count.toLocaleString('en-US');
-      $('rx-sample-badge').hidden = !/^SAMPLE/.test(data.source);
-      if (!$('rx-sample-badge').hidden) $('rx-footer-note').textContent = 'This page is showing SAMPLE data: ' + RX.clean(data.source) + '. These are not real prices.';
-      $('rx-layout').hidden = false;
-      onReady();
-      render();
-    }).catch(function (e) {
+      try { ready(data); } catch (e) {
+        S.data = null;
+        $('rx-layout').hidden = true;
+        RX.state($('rx-state'), 'The page hit a problem', 'The price file loaded, but the page could not draw it. Reloading usually fixes this.', { label: 'Try again', run: load });
+      }
+    }, function (e) {
       if (!loadGen.current(token) || (e && e.name === 'AbortError')) return;
       S.data = null;
       $('rx-asof').textContent = 'Price file not available';
       var m = RX.describeLoadError(e, navigator.onLine);
       RX.state($('rx-state'), m.title, m.text, { label: 'Try again', run: load });
     });
+  }
+
+  function ready(data) {
+    S.data = data;
+    $('rx-state').hidden = true;
+    $('rx-asof').textContent = 'CMS NADAC as of ' + RX.clean(data.as_of);
+    $('rx-kpi-count').textContent = data.count.toLocaleString('en-US');
+    $('rx-sample-badge').hidden = !/^SAMPLE/.test(data.source);
+    if (!$('rx-sample-badge').hidden) $('rx-footer-note').textContent = 'This page is showing SAMPLE data: ' + RX.clean(data.source) + '. These are not real prices.';
+    $('rx-layout').hidden = false;
+    onReady();
+    render();
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -161,7 +175,9 @@
   }
 
   function setQty(v) {
+    var before = S.qty;
     S.qty = RX.cleanQty(v, S.drug.u);
+    if (S.qty !== before) aiReset();         // the model was asked about the old quantity (rule 9)
     updateCard();
   }
 
@@ -176,7 +192,9 @@
     $('rx-callout').textContent = 'The fair cash target is a negotiating anchor, not a quote: your pharmacy sets its own price, and NADAC is an average of what pharmacies pay.';
     [].forEach.call($('rx-qty').querySelectorAll('.rw-rx-qty-btn'), function (b) { b.classList.toggle('is-active', Number(b.getAttribute('data-qty')) === m.qty); });
     var hint = $('rx-qty-hint');
-    if (hint) hint.textContent = 'Whole numbers, 1 to ' + RX.MAX_QTY.toLocaleString('en-US');
+    var typed = $('rx-qty-custom');
+    var range = 'Whole numbers, 1 to ' + RX.MAX_QTY.toLocaleString('en-US');
+    if (hint) hint.textContent = typed && typed.value !== '' && Number(typed.value) !== m.qty ? 'Priced for ' + m.qty + '. ' + range : range;
     onCard(m);
   }
 
@@ -333,6 +351,9 @@
   // Controls
   function clearAll() {
     $('rx-search').value = '';
+    $('rx-doc-name').value = '';
+    $('rx-ai-note').value = '';
+    S.reason = RX.DEFAULT_REASON;
     S.drug = null;
     $('rx-detail').hidden = true;
     aiReset();
