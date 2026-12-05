@@ -24,7 +24,8 @@
   };
   var loadGen = RX.generation();      // a newer load or Clear makes an older answer stale (rule 8)
   var loadCtl = null;
-  var footerText = document.getElementById('rx-footer-note').textContent;   // as written in index.html, kept so a later load can put it back
+  var footerNode = document.getElementById('rx-footer-note');
+  var footerText = footerNode ? footerNode.textContent : '';   // as written in index.html, kept so a later load can put it back
   var aiGen = RX.generation();        // a newer ask, another drug or reason, or Clear makes an older model answer stale (rule 8)
   var aiCtl = null;
   var AI_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
@@ -54,6 +55,7 @@
   }
 
   function ready(data) {
+    aiReset();                                    // an old model call must not draw over the new file
     S.data = data;
     S.drug = null;                                // a selection of the old file must not outlive it
     $('rx-detail').hidden = true;

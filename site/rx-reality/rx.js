@@ -105,8 +105,8 @@
 
   // A usable quantity: a whole number from 1 to MAX_QTY, else the unit's default.
   function cleanQty(value, unit) {
-    var n = Math.floor(Number(value));
-    return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_QTY) : unitInfo(unit).defaultQty;
+    var n = parseQty(value);
+    return n === null ? unitInfo(unit).defaultQty : n;
   }
 
   // Brand price vs its generic: percent saved, or null when there is no generic price or it is not lower.
@@ -239,9 +239,12 @@
 
   // What a person typed into the quantity box: a whole number of at least 1 (clamped to MAX_QTY), or null for empty, 0, negative, text.
   // null means "keep the quantity that is priced".
+  // Plain decimal digits only: '1e3', '0x10' and '0b11' are not quantities.
   function parseQty(value) {
-    var n = Math.floor(Number(String(value == null ? '' : value).trim() === '' ? NaN : value));
-    return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_QTY) : null;
+    var text = typeof value === 'number' ? (Number.isFinite(value) ? String(Math.floor(value)) : '') : String(value == null ? '' : value).trim();
+    if (!/^\d+(\.\d*)?$/.test(text)) return null;
+    var n = Math.floor(Number(text));
+    return n >= 1 ? Math.min(n, MAX_QTY) : null;
   }
 
   // A sensible quantity after switching to another form: kept when the unit is the same, else that unit's default.

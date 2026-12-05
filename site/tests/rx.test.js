@@ -586,3 +586,14 @@ test('aiReplyOk: a unit word that only starts like a listed one (daysworth, mgmt
   assert.equal(RX.aiReplyOk('Hi Dr. [NAME], LISINOPRIL 10 MG TABLET would cost 15 mgmt fee, please help.', d).ok, false);
   assert.equal(RX.aiReplyOk('Hi Dr. [NAME], LISINOPRIL 10 MG TABLET would cost 25 daysworth, please help.', d).ok, false);
 });
+
+test('parseQty and cleanQty reject exponent, hex and binary spellings (one parser for both)', () => {
+  ['1e3', '0x10', '0b11', '1e400', '+5', '5e0', '٣'].forEach((v) => {
+    assert.equal(RX.parseQty(v), null, v);
+    assert.equal(RX.cleanQty(v, 'EA'), 30, v);
+  });
+  assert.equal(RX.cleanQty('12', 'EA'), 12);
+  assert.equal(RX.cleanQty(12.7, 'GM'), 12);
+  assert.equal(RX.cleanQty(Infinity, 'GM'), 15);
+  assert.equal(RX.cleanQty(' 0 ', 'ML'), 30);
+});
