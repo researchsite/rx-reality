@@ -1,0 +1,70 @@
+# Review findings log
+
+One place to track what reviewers found, what was decided and where it stands. Add a new round at the top of "Rounds" each time; never delete a row (change its status instead).
+
+**Status values:** `Fixed` (a change and a test), `Partly` (some of it fixed, the rest has its own open row), `Declined` (not changed, with evidence), `Open` (not decided or not done yet).
+**Severity** is the reviewer's word (critical, major, minor, trivial). The quality gate in `AGENTS.md` applies: major and above must be fixed or declined with evidence by a person.
+
+## Rounds
+
+### R1: CodeRabbit CLI, branch `feat/agent-tools-scan-prices` against `main`, 2026-12-05
+
+25 findings (13 major, 9 minor, 3 trivial). Fixed in commit `e527b41`. Decision made by Claude; **a person should confirm F9 (a rule changed) and F2 (a stricter rule for a missing unit).**
+
+| ID | Sev | Where | Finding | Decision | What changed | Test |
+|---|---|---|---|---|---|---|
+| F1 | minor | `docs/webmcp.md` | Wrong Chrome version for `document.modelContext` (it moved from `navigator.modelContext`) | Fixed (hedged) | I cannot check the Chrome release notes from here, so the docs no longer name a version; they say the entry point moved between builds, the page registers on whichever exists, and point to developer.chrome.com | `docs/webmcp.md` read; `rx-webmcp.js` already uses `document.modelContext \|\| navigator.modelContext` |
+| F2 | major | `rx.js` `unitKind` | An omitted `quantity_unit` was treated as a count, so "30" priced 30 pieces | Fixed | `unitKind('')` is `unknown` and never fits; the scan prompt now asks the model to write `count` for a plain number such as `#90`; the agent tool documents it; an unknown unit comes back as `needs_quantity` / the card asks | `F2 unitKind and scanQuantity ...`, `F2 rx_price_prescription ...` |
+| F3 | major | `rx-app.js` scan card | A fallback candidate list preselected its first option and priced it; "Add everything" could save it | Fixed | Several matches, or a match that needed the strength/form dropped, start on "Choose the matching medicine..." and nothing is priced, added or opened until a choice is made | `test_a_scan_card_prices_nothing_until...`, browser run |
+| F4 | trivial | `rx.js` `rx_search_medicines` | Sorted the same query twice; total came from a different filter | Fixed | One ranked and filtered set; `total_matches` is its length | `F4 rx_search_medicines ...` |
+| F5 | major | `rx.js` `matchScan` | A match that dropped the prescription's form still said `exact: true` | Fixed | `exact` needs the strength and, when given, the form to be in the query that matched; `tablet`/`capsule` match `TAB`/`CAP` in the file so real data still matches | `F5 matchScan ...`, `F5 rx_price_prescription ...` |
+| F6 | minor | `rx.js` | Line price and subtotal rounded differently (2.675) | Fixed | One `toCents`/`centsText`; `money`, list rows, totals and agent numbers all use it | `F6 one rounding ...` (two tests) |
+| F7 | major | `src/rxreality/build.py` | A truncated CSV row (missing last cell) was read as a blank generic price; with 1,000 good drugs the build could replace `data/drugs.json` | Fixed | Any row with a missing or extra cell is a `BuildError` naming the line; an explicit blank cell is still accepted | `test_a_row_missing_only_its_last_cell...`, `...extra_cell...`, `...truncated_row_cannot_pass_the_drug_guard...` |
+| F8 | minor | `AGENTS.md` rule 7 vs `parseScan` | Rule said six fields; the parser keeps seven (`quantity_unit` was added) | Fixed | Rule 7 now lists the fields of a prescription line and of a rejection; the unit is needed so a tube is never priced as a gram | rule text; `parseScan ...` tests |
+| F9 | major | `rx-app.js` rejection-notice scan | Rule 7 allowed only two model tasks; the rejection photo is a third | **Declined as written; the rule was the stale part** | The person asked for this feature ("Insurance rejected provide scan option also here", 2026-12-05). Rule 7 now names three tasks, keeps every other limit (on-device, never uploaded or stored, person confirms, table does the explaining, only `medicine` and `message` kept). Removing the feature was the other option: **please confirm** | rule 7 text; `parseDenialScan ...`, `the built-in sample rejection notice ...` |
+| F10 | minor | `rx-webmcp.js` | `RxReality.call` could throw instead of rejecting | Fixed (stronger) | `call` builds its promise around `execute`; every tool also catches sync throws and rejections and answers `{error}`, so a hostile argument can neither throw nor reject | `F10 every tool answers with an object ...` |
+| F11 | major | `rx.js` `resolveMedicine` | "warfarin 5" matched the only row `WARFARIN 15 MG` and was priced | Fixed | A partial name is accepted as unique only if its numbers appear as whole numbers in the row; the discovery search stays broad | `F11 resolveMedicine ...`, `F11 rx_price ...` |
+| F12 | major | `rx-app.js` | `skipped` lines were dropped silently ("2 medicines") | Fixed | The card list says how many lines could not be read and to check the photo (prescription and rejection notice); `parseDenialScan` also reports `skipped` | `F12 parseDenialScan ...`, `test_lines_the_scan_could_not_read...`, browser run |
+| F13 | major | `rx.js` `rx_price_prescription` | A blank line was dropped; the result looked complete | Fixed | Every input line is answered with its number (`unreadable` for a bad one), over-limit lines are counted, and the totals say `partial: true` | `F13 rx_price_prescription ...` |
+| F14 | major | `rx.js` `explainDenial` | "Reject 65 and 70" lost the product-exclusion explanation | Fixed | The coverage-outranks rule applies only to overlapping WORDS; an explicit code 70 keeps its card | `F14 explainDenial ...` |
+| F15 | minor | `rx-app.js` bulk add | An unmatched line was not counted in the summary | Fixed | An unmatched card counts as "needs attention" | `test_bulk_add_reports ...`, browser run |
+| F16 | major | `rx-app.js` | "What to say at the pharmacy" opened the price card with no quantity (default or an old one) | Fixed | It stays on the scan card until a medicine is chosen and a quantity typed, then passes that quantity | `test_the_price_card_of_a_scan_is_not_opened...`, browser run |
+| F17 | trivial | `rx-app.js` | List note hard-coded `$6` | Partly | The dynamic note uses `RX.DISPENSING_FEE`. The static page text and the glossary still say "$6" (see L15) | `test_the_page_uses_the_shared_dispensing_fee_constant...` |
+| F18 | minor | `rx-app.js` | Sample button showed an error when the model failed | Fixed | A failing model on a sample run (not a cancel) shows the printed sample answer; real photos still show the error | `test_a_sample_run_falls_back...`, browser run |
+| F19 | minor | `rx-app.js` | A clipboard answer for replaced text marked the wrong button / selected the wrong text | Fixed | The callback is ignored when the text on screen has changed | `test_a_clipboard_answer_for_replaced_text_is_ignored` |
+| F20 | minor | `rx-app.js` | Two lines for one medicine were both reported as "added" | Fixed | Added and updated are counted separately, with a note that the later quantity replaced the earlier | `test_bulk_add_reports ...`, browser run |
+| F21 | major | `rx-app.js` | Agent readiness resolved before the draw; a failed draw left it resolved | Fixed | Resolved after a successful draw; a failed draw rejects it and makes a fresh one, like a failed load | `test_the_agent_is_told_ready_only_after_the_page_drew_the_data` |
+| F22 | major | `rx.js` `aiReplyOk` | A reworded doctor message could still state a price ("wants 450"); keywords are not a guarantee | Fixed (stronger) | A reply may contain no number the page did not give: only the medicine name's digits, the quantity asked about and the person's own note; no spelled-out numbers either. The keyword filter stays as a second layer. This is a boundary the page can check, not a word list | `F22 aiReplyOk ...` (two tests) |
+| F23 | major | `rx.js` agent answers | Sample-data answers did not say "sample" in words | Fixed | Every data-backed tool answer carries `sample_data: true` and a `SAMPLE DATA` sentence at the start of its message | `F23 agent answers about SAMPLE data ...` |
+| F24 | trivial | `site/tests/rx.test.js` | Test used its own copy of the class and unit term maps | Fixed | The maps live in `rx.js` (`RX.KIND_TERM`, `RX.UNIT_TERM`); the page reads them; the test reads the same | `F24 the term of every class and unit ...` |
+| F25 | minor | `rx-webmcp.js` | A duplicate `registerTool` rejects (a promise) and logged an unhandled rejection | Fixed | The returned promise gets a handler | `test_the_webmcp_file_never_throws_out_of_call...` |
+
+## Open items carried from earlier review rounds (Low, not decided or not done)
+
+These were reported in earlier PR texts as Low findings. They are listed here so they are tracked, not forgotten.
+
+| ID | Where | Item | Status |
+|---|---|---|---|
+| L1 | `rx.js` `siblings` | "Other forms" and the GoodRx slug use the first word of the name, so unrelated products can share it (SODIUM ..., VITAMIN ...). The ticket specifies first-word matching; the page says so | Open (needs a decision) |
+| L2 | `rx.js` | Search re-ranks the whole list on every keystroke (about 6,000 rows today: fast; not cached) | Open |
+| L3 | `build.py` | A median under 0.000005 rounds to 0 and aborts the whole build without naming the drug | Open |
+| L4 | `build.py` | The temp file is created with mode 0600 (git does not track it, so harmless today) | Open |
+| L5 | `build.py` | One malformed `As of Date` in an OLD week stops the build; the message has no row number for that case | Open |
+| L6 | `validate.py` / `rx.js` | The Python and JS validators differ on year `0000` and on a minimum drug count | Open |
+| L7 | `build.py` | Every row's date is parsed (1.4 million); not cached (about 10 s per build) | Open |
+| L8 | `__init__.py` | `--out` defaults to a path relative to the current folder | Open |
+| L9 | `build.py` | Same-date partial files are caught only by the 1,000-drug floor and the 5% skipped-row guard; no "count dropped by X%" guard (needs a threshold) | Open (needs a decision) |
+| L10 | `rx.js` | A strength in mg is not converted to mcg (0.5 mg will not find a 500 MCG row) | Open |
+| L11 | `rx.js` `DENIALS` | The reject-code table is a starting set, not every NCPDP code | Open |
+| L12 | `rx-app.js` | Going back to a non-page anchor (`#content`) leaves the visible tab and demo mode unchanged | Open (by design, reviewer disagreed) |
+| L13 | `rx-app.js` | No DOM test harness: the controller is covered by browser runs and text-pinning tests, not unit tests | Open |
+| L14 | `.github/workflows/refresh-nadac.yml` | A PR opened with the default `GITHUB_TOKEN` does not start the `tests` check by itself | Open (documented in the PR) |
+| L15 | `index.html`, `rx.js` glossary | The text "+ $6" is written in the static page and in two glossary entries, not derived from `RX.DISPENSING_FEE` | Open |
+| L16 | whole repo | No independent reviewer ran on the last commits of the page branches (the `/code-review` skill was replaced by the CodeRabbit CLI, which the person ran separately for R1) | Open |
+
+## How to add a round
+
+1. Add a heading `### R<n>: <tool>, <branch> against <base>, <date>` above the previous round.
+2. One row per finding: copy the reviewer's location and summary, add your decision, the change and the test that fails without it.
+3. For a disagreement write the evidence (a line, a test or a reproduction). Only the person dismisses a finding.
+4. Move anything left over into the "Open items" table with its own ID.
