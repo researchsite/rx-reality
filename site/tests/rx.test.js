@@ -401,3 +401,60 @@ test('copyText: copies exactly the text it is given; denied, missing and throwin
   assert.equal(await RX.copyText('x', undefined), false);
   assert.equal(await RX.copyText('x', {}), false);
 });
+
+// ---- T6: on-device AI (rule 7: never a price, never required) ---------------------------------------------------------
+
+test('aiPrompt carries only the drug, reason, quantity and the optional note: no price, no doctor name', () => {
+  const d = byName('ELIQUIS 5 MG TABLET');
+  const p = RX.aiPrompt('prior-auth', d, 60, 'I had a rash last time.');
+  assert.ok(p.includes('ELIQUIS 5 MG TABLET') && p.includes('Prior authorization') && p.includes('60 tablets') && p.includes('I had a rash last time.'));
+  assert.ok(!/\$|8\.85|0\.35|fair cash|wholesale/i.test(p.replace('Do not mention any price, cost figure, dollar amount or percentage.', '')));
+  assert.ok(p.includes('[NAME]'), 'the doctor name is a slot the page fills in later');
+});
+
+test('aiPrompt: no note adds no note line; a hostile or very long note is cleaned and cut', () => {
+  const d = byName('LISINOPRIL 10 MG TABLET');
+  assert.ok(!/patient also wants/.test(RX.aiPrompt('high-copay', d, 30, '')));
+  assert.ok(!/patient also wants/.test(RX.aiPrompt('high-copay', d, 30, undefined)));
+  const p = RX.aiPrompt('high-copay', d, 30, 'x'.repeat(5000) + '‮');
+  assert.ok(!p.includes('‮') && !p.includes('x'.repeat(RX.AI_NOTE_MAX + 1)));
+});
+
+test('aiReplyOk accepts a reword that keeps the medicine name', () => {
+  const d = byName('ELIQUIS 5 MG TABLET');
+  const r = RX.aiReplyOk('Hi Dr. [NAME],\nCould you please send a prior authorization for ELIQUIS 5 MG TABLET? Thank you.', d);
+  assert.equal(r.ok, true);
+  assert.ok(r.text.includes('\n'), 'line breaks are kept');
+});
+
+test('aiReplyOk rejects empty, too short, price-stating and name-changing replies (the template stays)', () => {
+  const d = byName('ELIQUIS 5 MG TABLET');
+  [undefined, null, '', '   ', 'ok', '\u0007\u0007\u0007'].forEach((raw) => assert.equal(RX.aiReplyOk(raw, d).ok, false, String(raw)));
+  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], please approve ELIQUIS 5 MG TABLET, it costs $450 a month.', d).ok, false);
+  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], please approve ELIQUIS 5 MG TABLET, around 450 dollars a month.', d).ok, false);
+  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], please approve apixaban, thank you very much.', d).ok, false);
+});
+
+test('aiReplyOk cuts a huge reply and the name check ignores case', () => {
+  const d = byName('ELIQUIS 5 MG TABLET');
+  const r = RX.aiReplyOk('Please renew eliquis 5 mg tablet. ' + 'a'.repeat(5000), d);
+  assert.equal(r.ok, true);
+  assert.equal(r.text.length, 1200);
+});
+
+test('aiReplyOk never lets markup through as anything but text (a string is returned, nothing is parsed)', () => {
+  const d = plain('SAFE 1 MG TABLET');
+  const r = RX.aiReplyOk('<img src=x onerror=alert(1)> SAFE 1 MG TABLET please', d);
+  assert.equal(typeof r.text, 'string');
+});
+
+test('fillDoctorName puts the name in after the model answered, and falls back to [Name]', () => {
+  assert.equal(RX.fillDoctorName('Hi Dr. [NAME], and again [NAME]', 'Lee'), 'Hi Dr. Lee, and again Lee');
+  assert.equal(RX.fillDoctorName('Hi Dr. [NAME],', ''), 'Hi Dr. [Name],');
+  assert.ok(!RX.fillDoctorName('Hi Dr. [NAME],', 'A'.repeat(500)).includes('A'.repeat(RX.DOCTOR_NAME_MAX + 1)));
+});
+
+test('cleanBlock keeps paragraphs, drops control and bidi characters and collapses blank runs', () => {
+  assert.equal(RX.cleanBlock('a  b\n\n\n\nc‮\u0007 d'), 'a b\n\nc d');
+  assert.equal(RX.cleanBlock(null), '');
+});

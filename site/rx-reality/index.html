@@ -158,6 +158,20 @@
               <button type="button" class="rw-rx-btn rw-rx-btn--small" data-rx-copy="rx-script-doc">Copy message</button>
               <button type="button" class="rw-rx-btn rw-rx-btn--small" id="rx-ai-btn" hidden>Reword with on-device Chrome AI (free, private)</button>
             </div>
+            <div class="rw-rx-ai" id="rx-ai" hidden>
+              <label class="rw-rx-note-field">Optional note for the on-device model (stays on this computer)
+                <textarea id="rx-ai-note" class="rw-rx-input" data-clarity-mask="True" maxlength="200" rows="2"></textarea>
+              </label>
+              <p class="rw-rx-copy-status" id="rx-ai-msg" role="status"></p>
+              <div class="rw-rx-box rw-rx-box--ai" id="rx-ai-out" hidden>
+                <div class="rw-rx-box-lbl">Reworded by Chrome's on-device AI. Read it before you send it.</div>
+                <div class="rw-rx-box-txt" id="rx-ai-text"></div>
+                <div class="rw-rx-box-row">
+                  <button type="button" class="rw-rx-btn rw-rx-btn--small" data-rx-copy="rx-ai-text">Copy this version</button>
+                  <button type="button" class="rw-rx-btn rw-rx-btn--small" id="rx-ai-reset">Use the standard message</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

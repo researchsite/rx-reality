@@ -115,6 +115,8 @@
 .rw-rx-box-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
 .rw-rx-note-field { display: grid; gap: 0.25rem; margin-bottom: 0.65rem; font-size: 0.8rem; color: var(--rw-text-muted); }
 .rw-rx-copy-status { min-height: 1.2em; font-size: 0.8rem; font-weight: 600; color: var(--rw-text-muted); margin: 0.25rem 0 0; }
+.rw-rx-ai { margin-top: 0.75rem; }
+.rw-rx-box--ai { border-left: 3px solid var(--rw-indigo); margin-top: 0.5rem; }
 .rw-rx-foot { font-size: 0.75rem; color: var(--rw-text-subtle); margin: 0.9rem 0 0; }
 
 @media (max-width: 900px) {

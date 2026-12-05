@@ -300,6 +300,50 @@
     } catch (e) { return Promise.resolve(false); }
   }
 
+  // --- On-device AI (T6, rule 7) ---------------------------------------------------------------------------------------
+  // The model may only reword the doctor message. It is given NO price, NO doctor name and nothing the person did not choose to give:
+  // the medicine name, the reason, the quantity and an optional note. Its answer is checked before it is shown, and the template
+  // from doctorMessage stays available and is the fallback.
+  var AI_NOTE_MAX = 200;
+  var AI_REPLY_MAX = 1200;
+  var AI_REPLY_MIN = 20;
+  var NAME_SLOT = '[NAME]';
+
+  // Like clean(), but keeps line breaks (a message has paragraphs); at most one blank line in a row.
+  function cleanBlock(text) {
+    return String(text == null ? '' : text).replace(BAD, ' ').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function aiPrompt(reason, drug, qty, note) {
+    var key = reasonKey(reason);
+    var q = cleanQty(qty, drug.u);
+    return [
+      'Reword this short patient message to a doctor\'s office so it is polite, clear and under 90 words. Plain text only, no markdown, no list.',
+      'Begin exactly with "Hi Dr. ' + NAME_SLOT + ',". Write in the first person.',
+      'Keep the medicine name exactly as written here: ' + clean(drug.n) + '.',
+      'Do not mention any price, cost figure, dollar amount or percentage. Do not add medical advice.',
+      'Situation: ' + PLAYBOOKS[key].label + '. Quantity discussed: ' + q + ' ' + unitInfo(drug.u).label + '.',
+      'Starting message: ' + PLAYBOOKS[key].doc.replace(/\[DRUG\]/g, clean(drug.n)).replace(/\[NAME\]/g, NAME_SLOT),
+      note ? 'The patient also wants to say: ' + clean(note).slice(0, AI_NOTE_MAX) : ''
+    ].filter(Boolean).join('\n');
+  }
+
+  // Is the model's reply fit to show? Returns {ok:true, text} or {ok:false, why}. It must keep the medicine name, must not state a price,
+  // and must be a sensible length. Anything else is dropped and the page keeps the template.
+  function aiReplyOk(raw, drug) {
+    var text = cleanBlock(raw).slice(0, AI_REPLY_MAX);
+    if (text.length < AI_REPLY_MIN) return { ok: false, why: 'The model returned nothing usable.' };
+    if (/[$\u20ac\u00a3]|\bUSD\b|\bdollars?\b/i.test(text)) return { ok: false, why: 'The model mentioned a price, which it must not do.' };
+    if (text.toLowerCase().indexOf(clean(drug.n).toLowerCase()) === -1) return { ok: false, why: 'The model changed the medicine name.' };
+    return { ok: true, text: text };
+  }
+
+  // The doctor's name is only ever put in on this page, after the model has answered.
+  function fillDoctorName(text, name) {
+    var n = clean(name).slice(0, DOCTOR_NAME_MAX) || '[Name]';
+    return String(text).split(NAME_SLOT).join(n);
+  }
+
   // A designed message for a file that did not load (S5): missing, invalid, offline or anything else.
   function describeLoadError(err, online) {
     var msg = clean(err && err.message);
@@ -320,7 +364,8 @@
     validateDrugs: validateDrugs, loadDrugs: loadDrugs,
     typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit,
     cardModel: cardModel, describeLoadError: describeLoadError, formsView: formsView, savingLine: savingLine,
-    reasonKey: reasonKey, handoff: handoff, copyText: copyText, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
+    reasonKey: reasonKey, handoff: handoff, copyText: copyText,
+    cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fillDoctorName: fillDoctorName, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = RX;

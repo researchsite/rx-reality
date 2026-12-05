@@ -13,10 +13,14 @@
     drug: null,                       // the selected row of S.data.drugs
     qty: 0,
     reason: RX.DEFAULT_REASON,
+    aiRaw: '',                        // the model's answer with [NAME] still in it, so the doctor's name can change after
     shown: {}                         // what is on screen per text box: Copy reads THIS, not a second copy (rule 9)
   };
   var loadGen = RX.generation();      // a newer load or Clear makes an older answer stale (rule 8)
   var loadCtl = null;
+  var aiGen = RX.generation();        // a newer ask, another drug or reason, or Clear makes an older model answer stale (rule 8)
+  var aiCtl = null;
+  var AI_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
 
   // ---------------------------------------------------------------------------------------------------------------
   // Loading
@@ -177,8 +181,8 @@
   }
 
   // Hooks the later tickets fill in (other forms, scripts, links, on-device AI).
-  function onReady() {}
-  function onSelect() { renderForms(); renderTabs(); renderHandoff(); }
+  function onReady() { checkAi(); }
+  function onSelect() { aiReset(); renderForms(); renderTabs(); renderHandoff(); }
   function onCard(m) { renderSaving(m); }
 
   // Other forms of the same medicine (T4): each in its own unit; picking one selects it and keeps a sensible quantity.
@@ -204,7 +208,7 @@
     box.textContent = '';
     Object.keys(RX.PLAYBOOKS).forEach(function (key) {
       var b = el('button', { type: 'button', className: 'rw-rx-tab' + (key === S.reason ? ' is-active' : ''), 'aria-pressed': key === S.reason ? 'true' : 'false' }, RX.PLAYBOOKS[key].label);
-      b.addEventListener('click', function () { S.reason = key; renderTabs(); renderHandoff(); });
+      b.addEventListener('click', function () { S.reason = key; aiReset(); renderTabs(); renderHandoff(); });
       box.appendChild(b);
     });
   }
@@ -255,6 +259,70 @@
     });
   }
 
+  // On-device AI (T6, rule 7): off until the person asks; it only rewords the doctor message; the template is always there.
+  function aiSay(text) { $('rx-ai-msg').textContent = text; }
+
+  function checkAi() {
+    var LM = window.LanguageModel;
+    var tag = $('rx-ai-status');
+    if (!LM || typeof LM.availability !== 'function') {
+      tag.textContent = 'On-device AI: not in this browser';
+      return;
+    }
+    LM.availability(AI_OPTS).then(function (a) {
+      var text = { available: 'ready, off until you ask', downloadable: 'needs a one-time download', downloading: 'downloading' }[a];
+      if (!text) { tag.textContent = 'On-device AI: not available on this device'; return; }
+      tag.textContent = 'On-device AI: ' + text;
+      $('rx-ai').hidden = false;
+      $('rx-ai-btn').hidden = false;
+    }).catch(function () { tag.textContent = 'On-device AI: not available on this device'; });
+  }
+
+  function aiReset() {
+    aiGen.cancel();
+    if (aiCtl) aiCtl.abort();
+    aiCtl = null;
+    S.aiRaw = '';
+    delete S.shown['rx-ai-text'];
+    $('rx-ai-out').hidden = true;
+    $('rx-ai-btn').disabled = false;
+    aiSay('');
+  }
+
+  function showAi() {
+    var text = RX.fillDoctorName(S.aiRaw, $('rx-doc-name').value);
+    show('rx-ai-text', text);
+    $('rx-ai-out').hidden = false;
+  }
+
+  function runAi() {
+    aiReset();
+    var token = aiGen.next();
+    var ctl = aiCtl = new AbortController();
+    var drug = S.drug;
+    var prompt = RX.aiPrompt(S.reason, drug, S.qty, $('rx-ai-note').value);
+    $('rx-ai-btn').disabled = true;
+    aiSay('Working on this computer. The first use may download the model.');
+    window.LanguageModel.create({ expectedInputs: AI_OPTS.expectedInputs, expectedOutputs: AI_OPTS.expectedOutputs, signal: ctl.signal }).then(function (session) {
+      return session.prompt(prompt, { signal: ctl.signal }).then(
+        function (reply) { session.destroy(); return reply; },
+        function (e) { session.destroy(); throw e; }
+      );
+    }).then(function (reply) {
+      if (!aiGen.current(token)) return;
+      var r = RX.aiReplyOk(reply, drug);
+      $('rx-ai-btn').disabled = false;
+      if (!r.ok) { aiSay(r.why + ' The standard message above is unchanged.'); return; }
+      S.aiRaw = r.text;
+      aiSay('');
+      showAi();
+    }).catch(function (e) {
+      if (!aiGen.current(token) || (e && e.name === 'AbortError')) return;
+      $('rx-ai-btn').disabled = false;
+      aiSay('The on-device model could not run (' + RX.clean(e && e.message) + '). The standard message above is unchanged.');
+    });
+  }
+
   function renderSaving(m) {
     var line = RX.savingLine(m);
     $('rx-saving').hidden = !line;
@@ -267,6 +335,7 @@
     $('rx-search').value = '';
     S.drug = null;
     $('rx-detail').hidden = true;
+    aiReset();
     if (!S.data) load(); else render();     // while nothing is loaded, Clear starts a fresh load and drops the old one (rule 8)
     $('rx-search').focus();
   }
@@ -276,7 +345,9 @@
     clearAll();
   }
 
-  $('rx-doc-name').addEventListener('input', function () { if (S.drug) renderHandoff(); });
+  $('rx-doc-name').addEventListener('input', function () { if (S.drug) { renderHandoff(); if (S.aiRaw) showAi(); } });
+  $('rx-ai-btn').addEventListener('click', runAi);
+  $('rx-ai-reset').addEventListener('click', aiReset);
   [].forEach.call(document.querySelectorAll('[data-rx-copy]'), function (b) {
     b.addEventListener('click', function () { copyFrom(b); });
     b.addEventListener('blur', function () { if (b.hasAttribute('data-rx-label')) b.textContent = b.getAttribute('data-rx-label'); });
