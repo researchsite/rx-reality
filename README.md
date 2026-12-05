@@ -20,7 +20,7 @@ data.medicaid.gov (CMS NADAC, weekly CSV)
 data/drugs.json  (compact, committed, < 500 KB gzipped)
         |  scripts/publish-to-site.ps1
         v
-site/rx-reality/  ->  RawWeights site (static page: index.html, rx.css, rx.js, data/drugs.json)
+site/rx-reality/  ->  RawWeights site (static page: index.html, rx.css, rx.js, rx-app.js, data/drugs.json)
 ```
 
 One repo, two parts: the **data pipeline** (`src/`, `tests/`) and the **page** (`site/rx-reality/`, `site/tests/`).

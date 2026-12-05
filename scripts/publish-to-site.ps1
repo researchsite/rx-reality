@@ -5,7 +5,7 @@
 # Optional: -SiteRepo "C:\path\to\rawweightfinal"
 #
 # Layout (the folder is self-contained; paths inside are relative, so the page works in both places):
-#   site/rx-reality/index.html, rx.css, rx.js   ->  rx-reality/
+#   site/rx-reality/index.html, rx.css, rx.js, rx-app.js  ->  rx-reality/
 #   data/drugs.json (the REAL file)             ->  rx-reality/data/drugs.json
 # It refuses to publish the labelled sample file, a file older than 14 days, or a file that fails the checks below.
 # It never touches the site's includes/ (nav, footer, brand.css) and does not register the page: the site's own job
@@ -27,7 +27,7 @@ $age = ((Get-Date) - [datetime]::ParseExact($json.as_of, "yyyy-MM-dd", $null)).T
 if ($age -gt $MaxAgeDays) { throw "data\drugs.json is as of $($json.as_of), $([int]$age) days old (limit $MaxAgeDays): refresh it first" }
 
 $plan = @()   # @{ From = <full path>; To = <path relative to the site project> }
-foreach ($f in @("index.html", "rx.css", "rx.js")) {
+foreach ($f in @("index.html", "rx.css", "rx.js", "rx-app.js")) {
     $p = Join-Path $src $f
     if (-not (Test-Path $p)) { throw "Missing $p" }
     $plan += @{ From = $p; To = "rx-reality\$f" }

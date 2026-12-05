@@ -39,7 +39,9 @@
 /* Designed states: loading, missing file, invalid file, no match (S5) */
 .rw-rx-state { display: flex; flex-direction: column; gap: 0.35rem; align-items: flex-start; padding: 1rem 1.15rem; margin-bottom: 1rem; border: 1px solid var(--rw-border); border-left: 3px solid var(--rw-orange); border-radius: var(--rw-r); background: var(--rw-bg-alt); color: var(--rw-text-muted); font-size: 0.9rem; }
 .rw-rx-state strong { color: var(--rw-text); font-family: var(--rw-font-display); }
-.rw-rx-state[hidden], .rw-rx-layout[hidden], .rw-rx-detail[hidden], .rw-rx-forms[hidden], .rw-rx-badge[hidden], .rw-rx-btn[hidden] { display: none; }
+.rw-rx-wrap [hidden] { display: none; } /* the classes below set display, which would otherwise beat the hidden attribute */
+.rw-rx-grid > .rw-rx-state { grid-column: 1 / -1; margin-bottom: 0; }
+.rw-rx-qty-hint { font-size: 0.75rem; color: var(--rw-text-muted); }
 
 /* Layout: filters on the left, results and the detail card on the right */
 .rw-rx-layout { display: grid; grid-template-columns: 265px minmax(0, 1fr); gap: 1.25rem; align-items: start; }

@@ -37,7 +37,7 @@ def test_page_area_is_a_div_not_main() -> None:
 
 def test_page_uses_the_live_sites_relative_paths() -> None:
     text = (PAGE / "index.html").read_text(encoding="utf-8")
-    for needed in ('href="../includes/brand.css"', 'src="../includes/rw-nav.js', 'src="../includes/rw-footer.js', 'href="./rx.css"', 'src="./rx.js"'):
+    for needed in ('href="../includes/brand.css"', 'src="../includes/rw-nav.js', 'src="../includes/rw-footer.js', 'href="./rx.css"', 'src="./rx.js"', 'src="./rx-app.js"'):
         assert needed in text, needed
     assert 'id="rw-nav"' in text and 'id="rw-footer"' in text
 
@@ -61,7 +61,7 @@ def test_outbound_links_are_noopener() -> None:
 
 def test_the_page_stores_nothing_about_a_person() -> None:
     """Rule 6: no storage API in the page code. (The theme script's own `rw-theme` read in index.html is the site's, read-only.)"""
-    for name in ("rx.js", "index.html"):
+    for name in ("rx.js", "rx-app.js", "index.html"):
         text = (PAGE / name).read_text(encoding="utf-8")
         text = re.sub(r"localStorage\.getItem\('rw-theme'\)", "", text)
         for api in ("localStorage", "sessionStorage", "indexedDB", "document.cookie"):
@@ -87,11 +87,31 @@ def test_tokens_used_exist_in_the_live_design_system() -> None:
     assert used <= defined | {"--rw-announce-height"}, sorted(used - defined)
 
 
+CREATED_BY_THE_CODE = {"rx-qty-custom", "rx-qty-hint"}  # ids rx-app.js gives to elements it builds itself
+
+
 def test_every_id_the_code_reads_exists_in_the_page() -> None:
     html = (PAGE / "index.html").read_text(encoding="utf-8")
-    ids = set(re.findall(r'\bid="([^"]+)"', html))
-    for used in set(re.findall(r"\$\('([a-z0-9-]+)'\)", html)):
-        assert used in ids, used
+    ids = set(re.findall(r'(?<![\w-])id="([^"]+)"', html)) | CREATED_BY_THE_CODE
+    for name in ("index.html", "rx-app.js"):
+        text = (PAGE / name).read_text(encoding="utf-8")
+        for used in set(re.findall(r"\$\('([a-z0-9-]+)'\)", text)):
+            assert used in ids, f"{name}: {used}"
+
+
+def test_inputs_built_by_the_code_are_masked_from_analytics_too() -> None:
+    """Rule 6 for elements rx-app.js creates: every input, textarea or select it builds carries data-clarity-mask."""
+    text = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    built = re.findall(r"el\('(?:input|textarea|select)',[^;]*;", text)
+    assert built, "expected rx-app.js to build at least the custom quantity input"
+    for call in built:
+        assert "data-clarity-mask" in call, call
+
+
+def test_the_publish_script_copies_every_file_of_the_page() -> None:
+    script = (ROOT / "scripts" / "publish-to-site.ps1").read_text(encoding="utf-8")
+    for f in ("index.html", "rx.css", "rx.js", "rx-app.js"):
+        assert f'"{f}"' in script, f
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

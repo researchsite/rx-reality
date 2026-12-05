@@ -163,3 +163,141 @@ test('safeUrl accepts only http(s); clean strips invisible characters', () => {
   assert.equal(RX.clean('  a‮b\n\tc  '), 'a b c');
   assert.equal(RX.clean(null), '');
 });
+
+// ---- T3: search view, filters, price card, cancellation, load errors ----------------------------------------------
+
+const many = (n, mk) => Array.from({ length: n }, (_, i) => Object.assign(plain('AMOX ' + String(i).padStart(3, '0')), mk ? mk(i) : {}));
+
+test('searchView: an empty or blank query shows nothing (the page shows the quick tries instead)', () => {
+  assert.equal(RX.searchView(D, '').shown.length, 0);
+  assert.equal(RX.searchView(D, '   ').total, 0);
+  assert.equal(RX.searchView(D, null).shown.length, 0);
+});
+
+test('searchView: exactly 25 results are all shown, 26 are capped at 25 with the true total', () => {
+  assert.equal(RX.searchView(many(25), 'amox').shown.length, 25);
+  const v = RX.searchView(many(26), 'amox');
+  assert.equal(v.shown.length, 25);
+  assert.equal(v.total, 26);
+});
+
+test('searchView: filters and live counts agree with each other', () => {
+  const v = RX.searchView(D, 'acyclovir', {});
+  assert.equal(v.total, 3);
+  assert.deepEqual([v.counts.type.all, v.counts.type.G, v.counts.type.B], [3, 3, 0]);
+  assert.deepEqual([v.counts.unit.EA, v.counts.unit.GM, v.counts.unit.ML], [1, 2, 0]);
+  const gm = RX.searchView(D, 'acyclovir', { unit: 'GM' });
+  assert.equal(gm.total, 2);
+  assert.equal(gm.counts.type.G, 2, 'type counts respect the unit filter');
+  assert.equal(gm.counts.unit.EA, 1, 'unit counts ignore the unit filter itself');
+  assert.equal(RX.searchView(D, 'eliquis', { type: 'G' }).total, 0);
+  assert.equal(RX.searchView(D, 'eliquis', { type: 'B' }).total, 1);
+});
+
+test('searchView: B-ANDA and B-BIO count as brand', () => {
+  const rows = [Object.assign(plain('X ONE'), { t: 'B-ANDA' }), Object.assign(plain('X TWO'), { t: 'B-BIO' }), plain('X THREE')];
+  const v = RX.searchView(rows, 'x', { type: 'B' });
+  assert.equal(v.total, 2);
+  assert.equal(v.counts.type.B, 2);
+});
+
+test('searchView: names with %, /, quotes and very long text do not break the search', () => {
+  const rows = [plain('ACYCLOVIR 5% OINTMENT'), plain('A/B "QUOTED" \'X\' TABLET'), plain('LONG ' + 'W'.repeat(5000))];
+  assert.equal(RX.searchView(rows, '5%').total, 1);
+  assert.equal(RX.searchView(rows, 'a/b "quoted"').total, 1);
+  assert.equal(RX.searchView(rows, 'long').shown[0].n.length, 5005);
+  assert.equal(RX.searchView(rows, '[').total, 0);
+  assert.equal(RX.searchView(rows, '.*').total, 0, 'the query is text, not a regular expression');
+});
+
+test('searchView: a result with a generic price but a normal price is still a result', () => {
+  assert.equal(RX.searchView([Object.assign(plain('Z BRAND'), { t: 'B', gp: 0.5 })], 'z').total, 1);
+});
+
+test('generation: a newer start or cancel makes the older token stale (rule 8)', () => {
+  const g = RX.generation();
+  const a = g.next();
+  assert.ok(g.current(a));
+  const b = g.next();
+  assert.ok(!g.current(a) && g.current(b));
+  g.cancel();
+  assert.ok(!g.current(b));
+});
+
+test('loadDrugs with a fake fetch: a late answer of an older load can be recognised and dropped (rule 8)', async () => {
+  const gen = RX.generation();
+  const pending = [];
+  const fakeFetch = () => new Promise((resolve) => pending.push(resolve));
+  const drawn = [];
+  const start = (label) => {
+    const t = gen.next();
+    return RX.loadDrugs(undefined, fakeFetch).then((data) => { if (gen.current(t)) drawn.push(label + ':' + data.count); });
+  };
+  const first = start('old');
+  const second = start('new');
+  const answer = (count) => ({ ok: true, json: () => Promise.resolve(Object.assign({}, FIXTURE, { count: count, drugs: many(count) })) });
+  pending[1](answer(2));      // the newer one answers first
+  await second;
+  pending[0](answer(3));      // the older one answers late
+  await first;
+  assert.deepEqual(drawn, ['new:2']);
+});
+
+test('loadDrugs rejects on HTTP errors and invalid files instead of resolving', async () => {
+  await assert.rejects(RX.loadDrugs(undefined, () => Promise.resolve({ ok: false, status: 404 })), /HTTP 404/);
+  await assert.rejects(RX.loadDrugs(undefined, () => Promise.resolve({ ok: true, json: () => Promise.resolve({ nope: 1 }) })), /drugs\.json/);
+  await assert.rejects(RX.loadDrugs(undefined, () => Promise.resolve({ ok: true, json: () => Promise.reject(new SyntaxError('Unexpected token')) })), /Unexpected token/);
+});
+
+test('unitPrice shows the data precision, never fewer than two decimals', () => {
+  assert.equal(RX.unitPrice(0.36675), '$0.36675');
+  assert.equal(RX.unitPrice(0.04), '$0.04');
+  assert.equal(RX.unitPrice(5), '$5.00');
+  assert.equal(RX.unitPrice(310.75), '$310.75');
+  assert.equal(RX.unitPrice(0.1), '$0.10');
+});
+
+test('cardModel: wholesale = p x qty and fair cash = RX.calcPrices (the same numbers the page draws)', () => {
+  const m = RX.cardModel(byName('ACYCLOVIR 5% OINTMENT'), 15, '2026-12-02');
+  assert.equal(m.wholesale, RX.money(0.528 * 15));
+  assert.equal(m.fairCash, RX.money(RX.calcPrices(0.528, 15).fairCash));
+  assert.equal(m.perUnit, '$0.528 / GM');
+  assert.deepEqual(m.presets, [5, 15, 30]);
+  assert.match(m.asOfNote, /as of 2026-12-02/);
+  assert.equal(m.saving, null);
+});
+
+test('cardModel: quantity edge cases come out through cleanQty (empty, 0, negative, text, fraction, over the limit)', () => {
+  const d = byName('LISINOPRIL 10 MG TABLET');
+  const q = (v) => RX.cardModel(d, v).qty;
+  assert.equal(q(''), 30);
+  assert.equal(q(0), 30);
+  assert.equal(q(-5), 30);
+  assert.equal(q('abc'), 30);
+  assert.equal(q(2.9), 2);
+  assert.equal(q(9999), 9999);
+  assert.equal(q(10000), 9999);
+  assert.equal(q(1), 1);
+  assert.equal(q(NaN), 30);
+  assert.equal(q(Infinity), 30);
+});
+
+test('cardModel: a very long or hostile name is cleaned, not trusted', () => {
+  const m = RX.cardModel(plain('EVIL‮ DRUG\u0007' + 'x'.repeat(400)), 30);
+  assert.ok(!/[‮\u0007]/.test(m.name));
+});
+
+test('qtyForUnit keeps the quantity within a unit and resets across units', () => {
+  assert.equal(RX.qtyForUnit(60, 'EA', 'EA'), 60);
+  assert.equal(RX.qtyForUnit(60, 'EA', 'GM'), 15);
+  assert.equal(RX.qtyForUnit(60, 'GM', 'ML'), 30);
+});
+
+test('describeLoadError: offline, missing, invalid and other each get plain words', () => {
+  assert.match(RX.describeLoadError(new Error('Failed to fetch'), false).title, /offline/);
+  assert.match(RX.describeLoadError(new Error('HTTP 404'), true).title, /missing/);
+  assert.match(RX.describeLoadError(new Error('drugs.json: count (2) does not match'), true).title, /not valid/);
+  const other = RX.describeLoadError(new TypeError('x'), true);
+  assert.match(other.title, /could not be loaded/);
+  assert.ok(RX.describeLoadError(null, true).text.length > 10);
+});

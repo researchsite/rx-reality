@@ -96,7 +96,7 @@
     </aside>
 
     <div class="rw-rx-stage">
-      <div class="rw-rx-meta"><span id="rx-summary"></span><span>Select a medicine to price a fill</span></div>
+      <div class="rw-rx-meta"><span id="rx-summary"></span><span id="rx-hint">Select a medicine to price a fill</span></div>
 
       <div class="rw-rx-grid" id="rx-results" data-clarity-mask="True"></div>
 
@@ -173,34 +173,6 @@
 <script src="../includes/rw-footer.js?v=20261107"></script>
 
 <script src="./rx.js"></script>
-<script>
-(function () {
-  'use strict';
-  /* SCAFFOLD ONLY. This loads and validates the data file and shows its date and count, to prove the paths, nav,
-     footer, theme and data file work. The search, price card, scripts and AI button are built by the issues in the
-     README ("Build order"); replace this block as you go. Every string from the file goes in with textContent (rule 5). */
-  var RX = window.RX;
-  function $(id) { return document.getElementById(id); }
-  var current = null;                       // the AbortController of the newest load; an older one cannot draw (rule 8)
-
-  function start() {
-    if (current) current.abort();
-    var mine = current = new AbortController();
-    RX.state($('rx-state'), 'Loading prices', 'Reading the weekly CMS NADAC file.');
-    RX.loadDrugs(mine.signal).then(function (data) {
-      if (mine !== current) return;
-      $('rx-asof').textContent = 'CMS NADAC as of ' + RX.clean(data.as_of);
-      $('rx-kpi-count').textContent = data.count.toLocaleString('en-US');
-      $('rx-sample-badge').hidden = !/^SAMPLE/.test(data.source);
-      RX.state($('rx-state'), 'Data loaded', data.count + ' medicines, as of ' + RX.clean(data.as_of) + '. The search and the price card are not built yet.');
-    }).catch(function (e) {
-      if (mine !== current || (e && e.name === 'AbortError')) return;
-      $('rx-asof').textContent = 'Price file not available';
-      RX.state($('rx-state'), 'The price file could not be loaded', RX.clean(e && e.message) + '. Check your connection and try again.', { label: 'Try again', run: start });
-    });
-  }
-  start();
-})();
-</script>
+<script src="./rx-app.js"></script>
 </body>
 </html>

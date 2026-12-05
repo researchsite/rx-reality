@@ -138,9 +138,9 @@
   function baseName(drug) { return String(drug.n).split(' ')[0]; }
 
   // Other forms of the same ingredient (FR-2.5), at most SIBLING_LIMIT, cheapest-form differences visible per unit.
-  function siblings(drugs, drug) {
+  function siblings(drugs, drug, limit) {
     var base = baseName(drug).toLowerCase() + ' ';
-    return drugs.filter(function (d) { return d !== drug && d.n.toLowerCase().indexOf(base) === 0; }).slice(0, SIBLING_LIMIT);
+    return drugs.filter(function (d) { return d !== drug && d.n.toLowerCase().indexOf(base) === 0; }).slice(0, limit == null ? SIBLING_LIMIT : limit);
   }
 
   // Outbound link slug (5.4): the base ingredient, letters and digits only.
@@ -186,13 +186,79 @@
   }
 
   // Loads and validates the data file. `signal` (an AbortSignal) lets a newer start cancel this one (rule 8).
-  function loadDrugs(signal) {
-    return fetch(PATHS.data + 'drugs.json', { cache: 'no-cache', signal: signal })
+  function loadDrugs(signal, fetchImpl) {
+    return (fetchImpl || fetch)(PATHS.data + 'drugs.json', { cache: 'no-cache', signal: signal })
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .then(validateDrugs);
+  }
+
+  // --- Page logic that has to be right and is therefore tested without a browser (rules 8 and 10) -----------------------
+  // Brand-name rows (B, B-ANDA, B-BIO) are one group for the filter; G is the other.
+  function typeGroup(t) { return t === 'G' ? 'G' : 'B'; }
+
+  // The result list for a query and the two filters, plus the live counts the filter buttons show.
+  // Counts for one filter respect the other filter, so a button never promises rows that it would not show.
+  function searchView(drugs, query, filters) {
+    var f = filters || {};
+    var type = f.type || 'all', unit = f.unit || 'all';
+    var matches = rankSearch(drugs, query, Infinity);
+    var counts = { type: { all: 0, G: 0, B: 0 }, unit: { all: 0, EA: 0, GM: 0, ML: 0 } };
+    var kept = [];
+    matches.forEach(function (d) {
+      var typeOk = type === 'all' || typeGroup(d.t) === type;
+      var unitOk = unit === 'all' || d.u === unit;
+      if (unitOk) { counts.type.all++; counts.type[typeGroup(d.t)]++; }
+      if (typeOk) { counts.unit.all++; counts.unit[d.u]++; }
+      if (typeOk && unitOk) kept.push(d);
+    });
+    return { shown: kept.slice(0, SEARCH_LIMIT), total: kept.length, matches: matches.length, counts: counts };
+  }
+
+  // A generation token (rule 8): `next()` starts a piece of async work, `current(t)` says whether it may still draw,
+  // `cancel()` (Clear, a newer start) makes every older token stale.
+  function generation() {
+    var n = 0;
+    return { next: function () { n += 1; return n; }, current: function (t) { return t === n; }, cancel: function () { n += 1; } };
+  }
+
+  // A price per single unit, as many decimals as the data has (up to 5) but never fewer than 2: $0.36675, $5.00.
+  function unitPrice(n) {
+    var s = Number(n).toFixed(5).replace(/0+$/, '');
+    var decimals = s.length - s.indexOf('.') - 1;
+    return '$' + (decimals < 2 ? s + '00'.slice(0, 2 - decimals) : s);
+  }
+
+  // A sensible quantity after switching to another form: kept when the unit is the same, else that unit's default.
+  function qtyForUnit(qty, fromUnit, toUnit) { return fromUnit === toUnit ? cleanQty(qty, toUnit) : unitInfo(toUnit).defaultQty; }
+
+  // Everything the price card shows, from the one formula (rules 1, 9 and 10). The page draws these values and nothing else.
+  function cardModel(drug, qty, asOf) {
+    var q = cleanQty(qty, drug.u);
+    var prices = calcPrices(drug.p, q);
+    var info = unitInfo(drug.u);
+    var pct = genericSavings(drug);
+    return {
+      name: clean(drug.n), qty: q, unit: drug.u, unitLabel: info.label, presets: info.presets,
+      perUnit: unitPrice(drug.p) + ' / ' + drug.u,
+      wholesale: money(prices.wholesale), fairCash: money(prices.fairCash),
+      kind: drug.t, kindLabel: TYPE_LABELS[drug.t] || drug.t, otc: !!drug.otc,
+      saving: pct == null ? null : {
+        pct: pct, genericWholesale: money(drug.gp * q), brandWholesale: money(prices.wholesale), genericPerUnit: unitPrice(drug.gp) + ' / ' + drug.u
+      },
+      asOfNote: 'CMS NADAC' + (asOf ? ' as of ' + clean(asOf) : '') + ': what pharmacies pay on average, not a retail price.'
+    };
+  }
+
+  // A designed message for a file that did not load (S5): missing, invalid, offline or anything else.
+  function describeLoadError(err, online) {
+    var msg = clean(err && err.message);
+    if (online === false) return { title: 'You are offline', text: 'Reconnect to load the price file, then try again.' };
+    if (/^drugs\.json:/.test(msg)) return { title: 'The price file is not valid', text: msg + '. Nothing is shown rather than a wrong price.' };
+    if (/HTTP 404/.test(msg)) return { title: 'The price file is missing', text: 'It should be next to this page. Try again in a few minutes.' };
+    return { title: 'The price file could not be loaded', text: (msg || 'Unknown problem') + '. Check your connection and try again.' };
   }
 
   var RX = {
@@ -203,7 +269,9 @@
     calcPrices: calcPrices, money: money, unitInfo: unitInfo, cleanQty: cleanQty, genericSavings: genericSavings,
     rankSearch: rankSearch, baseName: baseName, siblings: siblings, goodRxSlug: goodRxSlug, goodRxUrl: goodRxUrl,
     pharmacistScript: pharmacistScript, doctorMessage: doctorMessage,
-    validateDrugs: validateDrugs, loadDrugs: loadDrugs
+    validateDrugs: validateDrugs, loadDrugs: loadDrugs,
+    typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit,
+    cardModel: cardModel, describeLoadError: describeLoadError
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = RX;

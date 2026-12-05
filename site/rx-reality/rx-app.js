@@ -1,0 +1,211 @@
+/* RxReality page controller: wires the DOM to the tested helpers in rx.js. No price, ranking or script text is worked out here:
+   it asks RX (rules 1, 9 and 10). Every string that comes from the data file or from a person is written with textContent / RX.el
+   (rule 5). Nothing a person types is stored or sent (rule 6). */
+(function () {
+  'use strict';
+  var RX = window.RX;
+  var el = RX.el;
+  function $(id) { return document.getElementById(id); }
+
+  var S = {
+    data: null,                       // the validated drugs.json
+    filters: { type: 'all', unit: 'all' },
+    drug: null,                       // the selected row of S.data.drugs
+    qty: 0
+  };
+  var loadGen = RX.generation();      // a newer load or Clear makes an older answer stale (rule 8)
+  var loadCtl = null;
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Loading
+  function load() {
+    if (loadCtl) loadCtl.abort();
+    var ctl = loadCtl = new AbortController();
+    var token = loadGen.next();
+    $('rx-layout').hidden = true;
+    RX.state($('rx-state'), 'Loading prices', 'Reading the weekly CMS NADAC file.');
+    RX.loadDrugs(ctl.signal).then(function (data) {
+      if (!loadGen.current(token)) return;
+      S.data = data;
+      $('rx-state').hidden = true;
+      $('rx-asof').textContent = 'CMS NADAC as of ' + RX.clean(data.as_of);
+      $('rx-kpi-count').textContent = data.count.toLocaleString('en-US');
+      $('rx-sample-badge').hidden = !/^SAMPLE/.test(data.source);
+      if (!$('rx-sample-badge').hidden) $('rx-footer-note').textContent = 'This page is showing SAMPLE data: ' + RX.clean(data.source) + '. These are not real prices.';
+      $('rx-layout').hidden = false;
+      onReady();
+      render();
+    }).catch(function (e) {
+      if (!loadGen.current(token) || (e && e.name === 'AbortError')) return;
+      S.data = null;
+      $('rx-asof').textContent = 'Price file not available';
+      var m = RX.describeLoadError(e, navigator.onLine);
+      RX.state($('rx-state'), m.title, m.text, { label: 'Try again', run: load });
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Search and results
+  function query() { return $('rx-search').value; }
+
+  function render() {
+    if (!S.data) return;
+    var v = RX.searchView(S.data.drugs, query(), S.filters);
+    renderFilters(v);
+    renderResults(v);
+  }
+
+  function renderFilters(v) {
+    [].forEach.call(document.querySelectorAll('[data-rx-type]'), function (b) {
+      var on = b.getAttribute('data-rx-type') === S.filters.type;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    [].forEach.call(document.querySelectorAll('[data-rx-unit]'), function (b) {
+      var on = b.getAttribute('data-rx-unit') === S.filters.unit;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    [].forEach.call(document.querySelectorAll('[data-rx-count]'), function (n) { n.textContent = String(v.counts.type[n.getAttribute('data-rx-count')]); });
+    [].forEach.call(document.querySelectorAll('[data-rx-ucount]'), function (n) { n.textContent = String(v.counts.unit[n.getAttribute('data-rx-ucount')]); });
+    [].forEach.call(document.querySelectorAll('[data-rx-q]'), function (c) {
+      c.classList.toggle('is-active', query().trim().toLowerCase() === c.getAttribute('data-rx-q').toLowerCase());
+    });
+  }
+
+  function message(title, text) {
+    var box = el('div', { className: 'rw-rx-state' });
+    RX.state(box, title, text);
+    return box;
+  }
+
+  function renderResults(v) {
+    var grid = $('rx-results');
+    grid.textContent = '';
+    if (!query().trim()) {
+      $('rx-summary').textContent = '';
+      grid.appendChild(message('Search a medicine', 'Type a name above, or use one of the quick tries. The file covers ' + S.data.count.toLocaleString('en-US') + ' medicines sold at US retail pharmacies.'));
+      return;
+    }
+    if (!v.matches) {
+      $('rx-summary').textContent = 'No matches';
+      grid.appendChild(message('No match in the NADAC file',
+        'Check the spelling or try the first word only. NADAC covers drugs that retail pharmacies buy, so a drug can be missing when it is a mail-order specialty drug, is given in a hospital or clinic, or comes from a manufacturer that is not in the rebate programme.'));
+      return;
+    }
+    if (!v.total) {
+      $('rx-summary').textContent = '0 of ' + v.matches + ' matches pass the filters';
+      grid.appendChild(message('Nothing passes the filters', v.matches + ' medicines match your search, but none match the filters. Use Reset to clear them.'));
+      return;
+    }
+    $('rx-summary').textContent = v.total > v.shown.length ? 'Showing ' + v.shown.length + ' of ' + v.total + ' matches. Type more to narrow it.' : v.total + (v.total === 1 ? ' match' : ' matches');
+    v.shown.forEach(function (d) { grid.appendChild(resultCard(d)); });
+  }
+
+  function resultCard(d) {
+    var saving = RX.cardModel(d, 1).saving;
+    var kids = [
+      el('div', { className: 'rw-rx-card-head' }, [
+        el('span', { className: 'rw-rx-drug' }, RX.clean(d.n)),
+        el('span', { className: 'rw-rx-kind rw-rx-kind--' + (d.t === 'G' ? 'g' : 'b') }, d.t)
+      ]),
+      el('div', { className: 'rw-rx-card-prices' }, [el('span', {}, RX.unitPrice(d.p) + ' / ' + d.u), el('span', { className: 'rw-rx-muted' }, d.otc ? 'OTC' : 'Rx')])
+    ];
+    if (saving) kids.push(el('div', { className: 'rw-rx-card-sub' }, 'Generic is ' + saving.pct + '% lower'));
+    var b = el('button', { type: 'button', className: 'rw-rx-card' + (d === S.drug ? ' is-selected' : ''), 'aria-pressed': d === S.drug ? 'true' : 'false' }, kids);
+    b.addEventListener('click', function () { select(d); });
+    return b;
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // The price card
+  function select(d) {
+    var from = S.drug ? S.drug.u : null;
+    S.qty = from == null ? RX.unitInfo(d.u).defaultQty : RX.qtyForUnit(S.qty, from, d.u);
+    S.drug = d;
+    $('rx-detail').hidden = false;
+    renderQtyControls();
+    updateCard();
+    onSelect();
+    render();
+    var title = $('rx-sel-name');
+    title.setAttribute('tabindex', '-1');
+    title.focus({ preventScroll: true });
+    $('rx-detail').scrollIntoView({ block: 'nearest' });
+  }
+
+  function renderQtyControls() {
+    var m = RX.cardModel(S.drug, S.qty, S.data.as_of);
+    var box = $('rx-qty');
+    box.textContent = '';
+    m.presets.forEach(function (n) {
+      var b = el('button', { type: 'button', className: 'rw-rx-qty-btn', 'data-qty': String(n) }, String(n));
+      b.addEventListener('click', function () { setQty(n); $('rx-qty-custom').value = String(S.qty); });
+      box.appendChild(b);
+    });
+    var input = el('input', { type: 'number', id: 'rx-qty-custom', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'aria-label': 'Custom quantity in ' + m.unitLabel });
+    input.value = String(S.qty);
+    input.addEventListener('input', function () {
+      var n = Math.floor(Number(input.value));
+      if (input.value !== '' && Number.isFinite(n) && n >= 1) setQty(n);
+    });
+    input.addEventListener('change', function () { setQty(input.value); input.value = String(S.qty); });
+    box.appendChild(input);
+    box.appendChild(el('span', { className: 'rw-rx-qty-hint', id: 'rx-qty-hint' }, ''));
+  }
+
+  function setQty(v) {
+    S.qty = RX.cleanQty(v, S.drug.u);
+    updateCard();
+  }
+
+  function updateCard() {
+    var m = RX.cardModel(S.drug, S.qty, S.data.as_of);
+    $('rx-sel-name').textContent = m.name;
+    $('rx-sel-meta').textContent = m.perUnit + ' · ' + (m.otc ? 'over the counter' : 'prescription') + ' · priced per ' + m.unit;
+    $('rx-sel-kind').textContent = m.kindLabel;
+    $('rx-val-wholesale').textContent = m.wholesale;
+    $('rx-note-wholesale').textContent = m.qty + ' ' + m.unitLabel + ' × ' + m.perUnit + '. ' + m.asOfNote;
+    $('rx-val-cash').textContent = m.fairCash;
+    $('rx-callout').textContent = 'The fair cash target is a negotiating anchor, not a quote: your pharmacy sets its own price, and NADAC is an average of what pharmacies pay.';
+    [].forEach.call($('rx-qty').querySelectorAll('.rw-rx-qty-btn'), function (b) { b.classList.toggle('is-active', Number(b.getAttribute('data-qty')) === m.qty); });
+    var hint = $('rx-qty-hint');
+    if (hint) hint.textContent = 'Whole numbers, 1 to ' + RX.MAX_QTY.toLocaleString('en-US');
+    onCard(m);
+  }
+
+  // Hooks the later tickets fill in (other forms, scripts, links, on-device AI).
+  function onReady() {}
+  function onSelect() {}
+  function onCard() {}
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Controls
+  function clearAll() {
+    $('rx-search').value = '';
+    S.drug = null;
+    $('rx-detail').hidden = true;
+    if (!S.data) load(); else render();     // while nothing is loaded, Clear starts a fresh load and drops the old one (rule 8)
+    $('rx-search').focus();
+  }
+
+  function resetAll() {
+    S.filters = { type: 'all', unit: 'all' };
+    clearAll();
+  }
+
+  $('rx-search').addEventListener('input', render);
+  $('rx-clear').addEventListener('click', clearAll);
+  $('rx-reset').addEventListener('click', resetAll);
+  [].forEach.call(document.querySelectorAll('[data-rx-type]'), function (b) {
+    b.addEventListener('click', function () { S.filters.type = b.getAttribute('data-rx-type'); render(); });
+  });
+  [].forEach.call(document.querySelectorAll('[data-rx-unit]'), function (b) {
+    b.addEventListener('click', function () { S.filters.unit = b.getAttribute('data-rx-unit'); render(); });
+  });
+  [].forEach.call(document.querySelectorAll('[data-rx-q]'), function (c) {
+    c.addEventListener('click', function () { $('rx-search').value = c.getAttribute('data-rx-q'); render(); $('rx-search').focus(); });
+  });
+
+  load();
+})();

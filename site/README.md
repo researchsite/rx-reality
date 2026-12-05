@@ -9,9 +9,10 @@ pull request and review flow, then it is copied into the RawWeights site as one 
 site/
   README.md              this file
   rx-reality/            THE deployable folder (self-contained; paths inside are relative)
-    index.html           the page: hero + search, filters, results, price card, scripts. Scaffold boot script only until the build issues land
+    index.html           the page: hero + search, filters, results, price card, scripts. 
     rx.css               styles: only --rw-* design tokens, classes prefixed rw-rx- (AGENTS.md S1)
     rx.js                helpers and the one implementation of the maths, search and scripts (window.RX; also require()-able by Node tests)
+    rx-app.js            the page controller: only DOM wiring, it asks RX for every number and text
     data/drugs.json      dev copy (git-ignored): the real data/drugs.json, or the labelled sample, put there by scripts/sync-dev-assets.ps1
   tests/rx.test.js       Node tests for rx.js (node --test site/tests/rx.test.js); pytest runs them too when node is installed
   includes/, fonts/      dev copies of the RawWeights design system, nav, footer and fonts (git-ignored; synced)
@@ -47,6 +48,6 @@ an empty search, a search with no match. List these in every PR that changes the
 
 ## Publishing
 
-`scripts/publish-to-site.ps1` (dry run, then `-Apply`) copies `index.html`, `rx.css`, `rx.js` and the real `data/drugs.json` into the site project's
+`scripts/publish-to-site.ps1` (dry run, then `-Apply`) copies `index.html`, `rx.css`, `rx.js`, `rx-app.js` and the real `data/drugs.json` into the site project's
 `rx-reality/` folder. The site's own job registers nav, sitemap and `llms.txt`. The Cloudflare cache may serve an old `rx.css`/`rx.js` for hours after a
 deploy: compare a plain `curl` of the live file with the repo copy, and ask the site owner to purge if they differ.
