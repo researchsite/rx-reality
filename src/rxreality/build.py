@@ -12,6 +12,7 @@ import statistics
 import tempfile
 import time
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from rxreality.validate import TYPES, UNITS, validate_drugs
 
 MIN_DRUGS = 1000
 REPLACE_TRIES = 10
+MAX_SKIPPED_SHARE = 0.05  # more unusable rows than this share of the newest week means the CMS format changed
 SOURCE = "CMS NADAC"
 REQUIRED_COLUMNS = (
     "NDC Description",
@@ -112,16 +114,39 @@ def _keep(row: dict[str, str]) -> tuple[str, Row] | None:
     return name, (unit, price, cls, otc, parse_price(row["Corresponding Generic Drug NADAC Per Unit"]), ndc)
 
 
+@dataclass(frozen=True)
+class Stats:
+    """What the build left out or decided, so a weekly refresh can be read at a glance."""
+
+    rows: int
+    skipped: int  # blank name, blank/non-numeric price or bad NDC
+    mixed_unit_names: int  # names sold in more than one pricing unit (priced in the most common one)
+
+    def notes(self) -> list[str]:
+        out = [f"{self.rows} rows of the newest week, {self.skipped} skipped (blank name, blank or non-numeric price, bad NDC)."]
+        if self.mixed_unit_names:
+            out.append(f"{self.mixed_unit_names} names are sold in more than one unit; each is priced in its most common unit only.")
+        return out
+
+
 def aggregate(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
+    return aggregate_with_stats(rows)[0]
+
+
+def aggregate_with_stats(rows: list[dict[str, str]]) -> tuple[list[dict[str, Any]], Stats]:
     """One entry per drug name. A name sold in more than one unit is priced in its most common unit only,
     so a median never mixes per-GM and per-mL prices; ties between units, classes or OTC flags are
     decided alphabetically (the same file always gives the same output)."""
     groups: dict[str, list[Row]] = defaultdict(list)
+    skipped = 0
     for r in rows:
         kept = _keep(r)
         if kept:
             groups[kept[0]].append(kept[1])
+        else:
+            skipped += 1
     drugs: list[dict[str, Any]] = []
+    mixed = sum(1 for g in groups.values() if len({r[0] for r in g}) > 1)
     for name in sorted(groups):
         unit = _most_common([r[0] for r in groups[name]])
         same = [r for r in groups[name] if r[0] == unit]
@@ -137,18 +162,27 @@ def aggregate(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
                 "ndc": min(r[5] for r in same),
             }
         )
-    return drugs
+    return drugs, Stats(rows=len(rows), skipped=skipped, mixed_unit_names=mixed)
 
 
 def build_data(csv_path: Path, min_drugs: int = MIN_DRUGS) -> dict[str, Any]:
-    """The full drugs.json object for a CSV, validated, or a BuildError."""
+    return build_data_with_stats(csv_path, min_drugs)[0]
+
+
+def build_data_with_stats(csv_path: Path, min_drugs: int = MIN_DRUGS) -> tuple[dict[str, Any], Stats]:
+    """The full drugs.json object for a CSV, validated, with what was skipped; or a BuildError."""
     as_of, rows = read_newest_week(csv_path)
-    drugs = aggregate(rows)
+    drugs, stats = aggregate_with_stats(rows)
+    if stats.skipped > stats.rows * MAX_SKIPPED_SHARE:
+        raise BuildError(
+            f"skipped {stats.skipped} of {stats.rows} rows ({as_of.isoformat()}); more than {MAX_SKIPPED_SHARE:.0%} unusable rows "
+            "means the CMS file changed shape"
+        )
     if len(drugs) < min_drugs:
         raise BuildError(f"only {len(drugs)} drugs in the newest week ({as_of.isoformat()}); at least {min_drugs} are required")
     data = {"as_of": as_of.isoformat(), "source": SOURCE, "count": len(drugs), "drugs": drugs}
     validate_drugs(data)
-    return data
+    return data, stats
 
 
 def render(data: dict[str, Any]) -> str:
@@ -187,14 +221,14 @@ def write_atomic(out: Path, text: str) -> None:
         Path(tmp).unlink(missing_ok=True)
 
 
-def build_nadac(out: Path, csv_path: Path | None = None, min_drugs: int = MIN_DRUGS) -> dict[str, Any]:
-    """Download (unless `csv_path` is given), aggregate, validate, write. Returns the data written."""
+def build_nadac(out: Path, csv_path: Path | None = None, min_drugs: int = MIN_DRUGS) -> tuple[dict[str, Any], Stats]:
+    """Download (unless `csv_path` is given), aggregate, validate, write. Returns the data written and its stats."""
     if csv_path is not None:
-        data = build_data(csv_path, min_drugs)
+        data, stats = build_data_with_stats(csv_path, min_drugs)
     else:
         with tempfile.TemporaryDirectory(prefix="nadac-") as tmp:
             downloaded = Path(tmp) / "nadac.csv"
             cms.fetch_latest_csv(downloaded)
-            data = build_data(downloaded, min_drugs)
+            data, stats = build_data_with_stats(downloaded, min_drugs)
     write_atomic(out, render(data))
-    return data
+    return data, stats

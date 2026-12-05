@@ -23,11 +23,13 @@ def build_nadac_command(
 ) -> None:
     """Download the latest CMS NADAC CSV and write drugs.json. On any problem the output file is left untouched."""
     try:
-        data = build_nadac(out, from_csv)
+        data, stats = build_nadac(out, from_csv)
     except BuildError as e:
         typer.echo(f"Error: {e}", err=True)
         raise typer.Exit(1) from None
     typer.echo(f"Wrote {out}: {data['count']} drugs, as of {data['as_of']}.")
+    for note in stats.notes():
+        typer.echo(note)
 
 
 def main() -> None:

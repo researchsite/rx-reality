@@ -9,7 +9,18 @@ from pathlib import Path
 import pytest
 from helpers import HEADER, csv_text, many_drugs, row, write_csv
 
-from rxreality.build import MIN_DRUGS, aggregate, build_data, parse_as_of, parse_price, read_newest_week, render
+from rxreality.build import (
+    MAX_SKIPPED_SHARE,
+    MIN_DRUGS,
+    aggregate,
+    aggregate_with_stats,
+    build_data,
+    build_data_with_stats,
+    parse_as_of,
+    parse_price,
+    read_newest_week,
+    render,
+)
 from rxreality.errors import BuildError
 from rxreality.validate import validate_drugs
 
@@ -261,3 +272,24 @@ def test_a_realistic_size_file_is_far_under_500kb_gzipped() -> None:
     ]
     text = render({"as_of": "2026-12-02", "source": "CMS NADAC", "count": len(drugs), "drugs": drugs})
     assert len(gzip.compress(text.encode())) < 500_000
+
+
+# --- skipped rows are counted, and too many is a failure (rule 4: never return a truncated result as complete) ------
+
+
+def test_skipped_and_mixed_unit_rows_are_counted() -> None:
+    rows = [dict(zip(HEADER, r, strict=True)) for r in [row(), row(price="n/a", ndc="00000000002"), row(ndc="bad", name="B 1 MG TABLET"),
+                                                          row(name="C 1 MG TABLET", unit="GM"), row(name="C 1 MG TABLET", unit="ML", ndc="00000000005")]]
+    drugs, stats = aggregate_with_stats(rows)
+    assert len(drugs) == 2 and stats.rows == 5 and stats.skipped == 2 and stats.mixed_unit_names == 1
+
+
+def test_too_many_skipped_rows_fail_the_build_but_exactly_at_the_limit_passes(tmp_path: Path) -> None:
+    good = many_drugs(1000)
+    at_limit = int(len(good) * MAX_SKIPPED_SHARE / (1 - MAX_SKIPPED_SHARE))  # the most skipped rows that stays within the limit
+    bad = [row(name="X 1 MG TABLET", ndc=f"{i:011d}", price="$1.00") for i in range(at_limit)]
+    data, stats = build_data_with_stats(write_csv(tmp_path / "ok.csv", good + bad))
+    assert data["count"] == 1000 and stats.skipped == at_limit
+    over = write_csv(tmp_path / "over.csv", good + bad + [row(name="X 1 MG TABLET", ndc="00000000999", price="$1.00")])
+    with pytest.raises(BuildError, match="skipped .* rows"):
+        build_data_with_stats(over)

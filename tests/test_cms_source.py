@@ -100,3 +100,19 @@ def test_exactly_at_the_size_cap_is_accepted(tmp_path: Path, monkeypatch: pytest
     respx.get(CSV_URL).respond(content=b"x" * 10)
     cms.fetch_latest_csv(tmp_path / "x.csv")
     assert (tmp_path / "x.csv").stat().st_size == 10
+
+
+@respx.mock
+def test_an_invalid_download_url_is_a_build_error_not_a_traceback(tmp_path: Path) -> None:
+    respx.get(cms.METASTORE_URL).respond(json={"distribution": [{"downloadURL": "https://host:abc/x.csv"}]})
+    with pytest.raises(BuildError, match="download the CMS CSV"):
+        cms.fetch_latest_csv(tmp_path / "x.csv")
+
+
+@respx.mock
+def test_a_redirect_that_ends_on_plain_http_is_refused(tmp_path: Path) -> None:
+    respx.get(cms.METASTORE_URL).respond(json=META)
+    respx.get(CSV_URL).respond(302, headers={"location": "http://download.medicaid.gov/data/x.csv"})
+    respx.get("http://download.medicaid.gov/data/x.csv").respond(content=b"a,b\n")
+    with pytest.raises(BuildError, match="not https"):
+        cms.fetch_latest_csv(tmp_path / "x.csv")

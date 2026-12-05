@@ -43,6 +43,8 @@ def fetch_latest_csv(dest: Path, client: httpx.Client | None = None) -> None:
         try:
             with http.stream("GET", url) as resp:
                 resp.raise_for_status()
+                if resp.url.scheme != "https":  # a redirect may not downgrade the download
+                    raise BuildError(f"the CMS CSV ended up at a link that is not https: {resp.url}")
                 size = 0
                 with dest.open("wb") as f:
                     for chunk in resp.iter_bytes():
@@ -50,7 +52,7 @@ def fetch_latest_csv(dest: Path, client: httpx.Client | None = None) -> None:
                         if size > MAX_DOWNLOAD_BYTES:
                             raise BuildError(f"the CMS CSV is larger than {MAX_DOWNLOAD_BYTES} bytes; refusing it")
                         f.write(chunk)
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
             raise BuildError(f"could not download the CMS CSV: {e}") from e
         except OSError as e:
             raise BuildError(f"could not save the CMS CSV: {e}") from e
