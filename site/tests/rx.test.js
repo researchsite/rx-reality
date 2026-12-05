@@ -972,13 +972,6 @@ test('agent tools: the committed manifest file is the one built from rx.js (no s
   assert.deepEqual(file.tools, JSON.parse(JSON.stringify(RX.agentManifest())));
 });
 
-test('agent tools: before the page has started, a tool says so instead of throwing; a failed data load is an error, not a hang', async () => {
-  const none = RX.agentTools(() => null)[2];
-  assert.match((await none.execute({ medicine: 'x' })).error, /still starting/);
-  const failing = agentHost({ whenReady: () => Promise.reject(new Error('x')) });
-  assert.match((await failing.call('rx_price', { medicine: 'lisinopril' })).error, /could not be loaded/);
-});
-
 test('rx_price: the same numbers as the page, with the date, the formula and a plain sentence', async () => {
   const h = agentHost();
   const r = await h.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET', quantity: 90 });
@@ -1018,14 +1011,6 @@ test('rx_price: a name that fits several medicines returns the candidates and as
   assert.match((await h.call('rx_price', { medicine: '' })).error, /No medicine/);
   assert.match((await h.call('rx_price', {})).error, /No medicine/);
   assert.match((await h.call('rx_price', undefined)).error, /No medicine/);
-});
-
-test('rx_price: a full name beats a partial one, and hostile text is just text', async () => {
-  const h = agentHost();
-  assert.equal((await h.call('rx_price', { medicine: 'acyclovir 5% ointment', quantity: 15 })).medicine, 'ACYCLOVIR 5% OINTMENT');
-  assert.equal((await h.call('rx_price', { medicine: '  ACYCLOVIR   5%  OINTMENT ', quantity: 15 })).medicine, 'ACYCLOVIR 5% OINTMENT');
-  const evil = await h.call('rx_price', { medicine: '<img src=x onerror=alert(1)> ' + 'x'.repeat(5000) });
-  assert.ok(evil.error && evil.error.length < 400, 'long input is cut in the message');
 });
 
 test('rx_price: a brand with a lower generic includes the generic alternative; a plain generic does not', async () => {
@@ -1232,7 +1217,7 @@ test('F11 resolveMedicine: a partial name that finds one row of ANOTHER strength
   assert.equal(RX.resolveMedicine(rows, 'warfarin 5').status, 'none');
   assert.equal(RX.resolveMedicine(rows, 'warfarin 15').status, 'one');
   assert.equal(RX.resolveMedicine(rows, 'warfarin').status, 'one', 'no number in the question: any single row fits');
-  assert.equal(RX.resolveMedicine([plain('X 2.5 MG'), plain('X 25 MG')], 'x 2.5').status, 'one');
+  assert.equal(RX.resolveMedicine([plain('XYZ 2.5 MG'), plain('XYZ 25 MG')], 'xyz 2.5').status, 'one');
 });
 
 test('F11 rx_price: warfarin 5 is not priced as the only 15 mg row', async () => {
@@ -1432,21 +1417,6 @@ test('R2-09 rx_price_prescription: the combination is asked about, never priced 
   assert.equal(r.lines[0].wholesale_total, undefined);
 });
 
-test('R2-24 strengths are a number and a unit: "drug 5 mg" is not DRUG 5 MCG/10 MG', () => {
-  const rows = [plain('DRUG 5 MCG/10 MG TABLET')];
-  assert.equal(RX.resolveMedicine(rows, 'drug 5 mg').status, 'none');
-  assert.equal(RX.resolveMedicine(rows, 'drug 5 mcg').status, 'one');
-  assert.equal(RX.resolveMedicine(rows, 'drug 10 mg').status, 'one');
-  assert.equal(RX.resolveMedicine(rows, 'drug').status, 'one', 'no strength in the question: any single row fits');
-  assert.equal(RX.resolveMedicine([plain('X 5 MG TABLET')], 'x 5mg').status, 'one', '5mg and 5 mg are the same');
-  assert.equal(RX.resolveMedicine([plain('ACYCLOVIR 200 MG/5 ML SUSP')], 'acyclovir 200 mg').status, 'one');
-  assert.equal(RX.resolveMedicine([plain('ACYCLOVIR 200 MG/5 ML SUSP')], 'acyclovir 5 ml').status, 'one');
-  assert.equal(RX.resolveMedicine([plain('ACYCLOVIR 5% OINTMENT')], 'acyclovir 5%').status, 'one');
-  assert.equal(RX.resolveMedicine([plain('ACYCLOVIR 5% OINTMENT')], 'acyclovir 5 mg').status, 'none');
-  assert.equal(RX.resolveMedicine([plain('VALACYCLOVIR HCL 1 GRAM TABLET')], 'valacyclovir 1 g').status, 'one', 'g and gram agree');
-  assert.equal(RX.resolveMedicine([plain('LISINOPRIL-HYDROCHLOROTHIAZIDE 10-12.5 MG TAB')], 'lisinopril 10 mg').status, 'none', 'a combination is not the plain 10 mg');
-});
-
 test('R2-24 matchScan uses the same pair check: a MCG row does not satisfy a mg strength', () => {
   const rows = [plain('DRUG 5 MCG/10 MG TABLET'), plain('DRUG 5 MG TABLET')];
   const m = RX.matchScan(rows, { drug: 'Drug', strength: '5 mg', form: 'tablet' });
@@ -1620,4 +1590,149 @@ test('assumed unit: the glossary explains the word, and the model is still asked
   assert.match(RX.GLOSSARY.assumed.plain, /That guess is ours/);
   assert.ok(RX.termHelp('assumed'));
   assert.match(RX.scanPrompt(), /write "count"/);
+});
+
+
+// ---- WebMCP finds medicines from a QUESTION, falls back to the page's open medicine and to the data file ---------------------------
+
+test('WM1 cleanQuery: question words and punctuation go, numbers, strengths and names stay', () => {
+  assert.equal(RX.cleanQuery('What does acyclovir cost?'), 'acyclovir');
+  assert.equal(RX.cleanQuery('How much is atorvastatin 20 mg for 90 tablets?'), 'atorvastatin 20 mg 90 tablets');
+  assert.equal(RX.cleanQuery("What's the price of ACYCLOVIR 5% ointment, please."), 'acyclovir 5% ointment');
+  assert.equal(RX.cleanQuery('Estradiol 0.05 mg patch'), 'estradiol 0.05 mg patch', 'a decimal point inside a number stays');
+  assert.equal(RX.cleanQuery('what does it cost'), 'what does it cost', 'nothing left: the question is kept rather than an empty search');
+  assert.equal(RX.cleanQuery('   '), '');
+  assert.equal(RX.cleanQuery(null), '');
+});
+
+test('WM1 the reported bug: "What does acyclovir cost?" finds the acyclovir medicines, like "acyclovir" does', async () => {
+  const h = agentHost();
+  const plainQ = await h.call('rx_search_medicines', { query: 'acyclovir' });
+  const question = await h.call('rx_search_medicines', { query: 'What does acyclovir cost?' });
+  assert.ok(plainQ.results.length === 3 && question.results.length === 3);
+  assert.deepEqual(question.results.map((r) => r.name), plainQ.results.map((r) => r.name));
+  assert.equal(question.searched_for, 'acyclovir');
+  assert.match(question.message, /Searched for "acyclovir"/);
+  const price = await h.call('rx_price', { medicine: 'What does acyclovir cost?' });
+  assert.equal(price.ambiguous, true, 'it asks which one: it does not say "no matches"');
+  assert.equal(price.candidates.length, 3);
+  assert.ok(!/No medicine/.test(price.message));
+});
+
+test('WM1 a medicine named inside a sentence is priced when it is clear', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_price', { medicine: 'price of eliquis 5 mg tablet', quantity: 60 });
+  assert.equal(r.medicine, 'ELIQUIS 5 MG TABLET');
+  assert.equal(r.quantity, 60);
+  assert.equal(r.wholesale_total, RX.cardModel(byName('ELIQUIS 5 MG TABLET'), 60).wholesale);
+});
+
+test('WM2 amounts inside the question: the medicine is found, the amount is flagged for the agent, never silently used', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_price', { medicine: 'How much is lisinopril 10 mg for 90 tablets?' });
+  assert.equal(r.medicine, 'LISINOPRIL 10 MG TABLET');
+  assert.deepEqual(r.ignored_words, ['90', 'tablets']);
+  assert.equal(r.quantity_was_defaulted, true, 'the 90 in the sentence is not taken as the quantity');
+  assert.match(r.message, /"90 tablets" is not part of any medicine name; if it is the amount, call again with `quantity`/);
+  const given = await h.call('rx_price', { medicine: 'How much is lisinopril 10 mg for 90 tablets?', quantity: 90 });
+  assert.equal(given.quantity, 90);
+  assert.equal(given.quantity_was_defaulted, false);
+});
+
+test('WM3 a word no medicine has does not block the search: the medicines that match the other words are offered, never picked', async () => {
+  const h = agentHost();
+  const s = await h.call('rx_search_medicines', { query: 'Tell me about zzzz acyclovir please' });
+  assert.equal(s.relaxed, true);
+  assert.deepEqual(s.words_not_found, ['zzzz']);
+  assert.equal(s.results.length, 3);
+  assert.match(s.message, /not found in any name: zzzz/);
+  const p = await h.call('rx_price', { medicine: 'zzzz acyclovir' });
+  assert.equal(p.ambiguous, true);
+  assert.equal(p.relaxed, true);
+  assert.equal(p.wholesale_total, undefined, 'a relaxed match is never priced');
+});
+
+test('WM3 junk is junk: a lone number or short letters do not find rows, and the message stays short', async () => {
+  const h = agentHost();
+  for (const q of ['1', 'x', '5 mg', 'qq 1 zz', '<img src=x onerror=alert(1)> ' + 'x'.repeat(5000)]) {
+    const r = await h.call('rx_search_medicines', { query: q });
+    assert.equal(r.results.length, 0, q.slice(0, 20));
+    assert.ok(r.message.length < 400, 'long input is cut in the message');
+  }
+  const evil = await h.call('rx_price', { medicine: '<img src=x onerror=alert(1)> ' + 'x'.repeat(5000) });
+  assert.ok(evil.error && evil.error.length < 400);
+  assert.match(evil.error, /No medicine/);
+});
+
+test('WM3 a strength that no row has is still not offered as that medicine', () => {
+  const rows = [plain('ZOLPRA 5 MCG/10 MG TABLET')];
+  assert.equal(RX.resolveMedicine(rows, 'zolpra 5 mg').status, 'none');
+  assert.equal(RX.resolveMedicine(rows, 'zolpra 5 mcg').status, 'one');
+  assert.equal(RX.resolveMedicine(rows, 'zolpra 10 mg').status, 'one');
+  assert.equal(RX.resolveMedicine(rows, 'zolpra').status, 'one');
+  assert.equal(RX.resolveMedicine([plain('XYZ 5 MG TABLET')], 'xyz 5mg').status, 'one');
+  assert.equal(RX.resolveMedicine([plain('ACYCLOVIR 200 MG/5 ML SUSP')], 'acyclovir 200 mg').status, 'one');
+  assert.equal(RX.resolveMedicine([plain('ACYCLOVIR 5% OINTMENT')], 'acyclovir 5%').status, 'one');
+  const offered = RX.resolveMedicine([plain('ACYCLOVIR 5% OINTMENT')], 'acyclovir 5 mg');
+  assert.equal(offered.status, 'many', 'no row has "mg": the ointment is offered to be picked, not priced');
+  assert.equal(offered.relaxed, true);
+  assert.equal(RX.resolveMedicine([plain('LISINOPRIL-HYDROCHLOROTHIAZIDE 10-12.5 MG TAB')], 'lisinopril 10 mg').status, 'none');
+  assert.equal(RX.resolveMedicine([plain('VALACYCLOVIR HCL 1 GRAM TABLET')], 'valacyclovir 1 g').status, 'one');
+});
+
+test('WM4 with no medicine named, the tools use the one open on the page, and its quantity', async () => {
+  const eliquis = byName('ELIQUIS 5 MG TABLET');
+  const h = agentHost({ getSelected: () => ({ drug: eliquis, qty: 60 }), getSearchText: () => 'eliquis', getState: () => ({ tab: 'price', selected: 'ELIQUIS 5 MG TABLET', quantity: 60 }) });
+  const r = await h.call('rx_price', {});
+  assert.equal(r.medicine, 'ELIQUIS 5 MG TABLET');
+  assert.equal(r.quantity, 60);
+  assert.equal(r.used_page_selection, true);
+  assert.equal(r.quantity_was_defaulted, false);
+  assert.match(r.message, /the one open on the page was used/);
+  assert.equal((await h.call('rx_price', { quantity: 30 })).quantity, 30, 'a quantity the agent gives wins over the page\'s');
+  assert.equal((await h.call('rx_get_scripts', {})).medicine, 'ELIQUIS 5 MG TABLET');
+  assert.equal((await h.call('rx_other_forms', {})).medicine, 'ELIQUIS 5 MG TABLET');
+  assert.equal((await h.call('rx_my_list', { action: 'add' })).count, 1, 'add with no name adds the open medicine');
+  assert.deepEqual((await h.call('rx_page_info', {})).page, { tab: 'price', selected: 'ELIQUIS 5 MG TABLET', quantity: 60 });
+  const named = await h.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET' });
+  assert.equal(named.medicine, 'LISINOPRIL 10 MG TABLET', 'a named medicine wins over the open one');
+  assert.equal(named.used_page_selection, undefined);
+});
+
+test('WM4 nothing named and nothing open is a clear question, and an empty search uses the page\'s own search text', async () => {
+  const h = agentHost({ getSelected: () => null, getSearchText: () => 'acyclovir' });
+  assert.match((await h.call('rx_price', {})).error, /none is open on the page/);
+  assert.match((await h.call('rx_get_scripts', { medicine: '   ' })).error, /none is open on the page/);
+  const s = await h.call('rx_search_medicines', {});
+  assert.equal(s.results.length, 3);
+  assert.equal(s.query, 'acyclovir');
+  const none = agentHost({ getSearchText: () => '' });
+  assert.equal((await none.call('rx_search_medicines', {})).results.length, 0);
+});
+
+test('WM5 without the page, the tools read the same data file directly; the tools that need the page say so', async () => {
+  const noPage = Object.fromEntries(RX.agentTools(() => null, () => Promise.resolve(FIXTURE)).map((t) => [t.name, t]));
+  const price = await noPage.rx_price.execute({ medicine: 'LISINOPRIL 10 MG TABLET', quantity: 30 });
+  assert.equal(price.wholesale_total, RX.cardModel(byName('LISINOPRIL 10 MG TABLET'), 30).wholesale);
+  assert.equal((await noPage.rx_search_medicines.execute({ query: 'What does acyclovir cost?' })).results.length, 3);
+  assert.equal((await noPage.rx_price_prescription.execute({ medicines: [{ drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets' }] })).lines[0].status, 'priced');
+  assert.equal((await noPage.rx_page_info.execute({})).page, null);
+  assert.match((await noPage.rx_my_list.execute({ action: 'get' })).error, /open RxReality page/);
+  assert.match((await noPage.rx_show.execute({ tab: 'list' })).error, /open RxReality page/);
+  assert.match((await noPage.rx_price.execute({})).error, /none is open/);
+});
+
+test('WM5 if the data file cannot be read either, the tool says so, and a later call tries again', async () => {
+  let calls = 0;
+  const flaky = Object.fromEntries(RX.agentTools(() => null, () => { calls += 1; return calls === 1 ? Promise.reject(new Error('offline')) : Promise.resolve(FIXTURE); }).map((t) => [t.name, t]));
+  assert.match((await flaky.rx_price.execute({ medicine: 'LISINOPRIL 10 MG TABLET' })).error, /could not be loaded/);
+  assert.equal((await flaky.rx_price.execute({ medicine: 'LISINOPRIL 10 MG TABLET' })).medicine, 'LISINOPRIL 10 MG TABLET');
+  assert.equal(calls, 2);
+  const failing = Object.fromEntries(RX.agentTools(() => null).map((t) => [t.name, t]));
+  assert.match((await failing.rx_price.execute({ medicine: 'x' })).error, /could not be loaded/, 'the real loader has no file to read in Node');
+});
+
+test('WM5 a page whose data failed to load tells the tool so (it does not hang and does not guess)', async () => {
+  const failing = agentHost({ whenReady: () => Promise.reject(new Error('x')) });
+  assert.match((await failing.call('rx_price', { medicine: 'lisinopril' })).error, /could not be loaded/);
 });

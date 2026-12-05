@@ -17,6 +17,8 @@ The tools wait for the price file to load, so calling one at page start is fine.
 ## Rules every tool follows
 
 - **Prices are arithmetic on one public number.** `wholesale = NADAC per-unit price x quantity`; `fair cash = wholesale x 1.15 + $6.00`. No model, no estimate. Every price comes with `as_of` (the CMS "As of Date") and the formula.
+- **A question works as well as a name.** `rx_search_medicines`, `rx_price`, `rx_other_forms` and `rx_get_scripts` clean the text first: "What does acyclovir cost?" is searched as "acyclovir". Words that fit no medicine are reported in `ignored_words` and do not block the search; a lone number or one or two letters finds nothing.
+- **The tools do not need the page's search box.** With the page open they use its search; without it (or when the medicine is not on the page) they read the same `drugs.json` file directly. `medicine` may be left out when the person already has a medicine open on the page: the tool uses it and says `used_page_selection: true`. If nothing is named and nothing is open, the tool asks which medicine. `rx_my_list` and `rx_show` need the page and say so. `rx_page_info` returns the page's state (tab, demo, open medicine, quantity, search text, list size).
 - **An unclear medicine is never guessed.** If a name fits several rows (for example "acyclovir": cream, ointment, tablets), the tool returns `ambiguous: true` and the `candidates`; the agent must ask the person and call again with the full name.
 - **Quantities are strict.** A whole number from 1 to 9999 in the medicine's own unit (EA tablets/units, GM grams, ML millilitres). `0`, `-5`, `1.5`, `"1e3"` and `10000` are errors, not silently changed. If `quantity` is omitted the unit's default is used and the answer says `quantity_was_defaulted: true`: ask the person for the real amount.
 - **A tube or a pen is not 1 gram.** In `rx_price_prescription` a quantity counted in a package (tube, bottle, box, kit, pump) for a per-gram or per-mL medicine comes back as `needs_quantity`, never priced as 1.
@@ -48,7 +50,7 @@ Price one medicine for a quantity.
 
 | Input | Type | |
 |---|---|---|
-| `medicine` | string, required | full or partial name; must identify one row |
+| `medicine` | string | full or partial name or a whole question; must identify one row. Optional when a medicine is open on the page |
 | `quantity` | integer 1 to 9999 | in the medicine's own unit |
 
 Returns `wholesale_total`, `fair_cash_total` (formatted), `wholesale_number`, `fair_cash_number`, `quantity`, `unit`, `per_unit_text`, `formula`, `as_of`, `source`, `note`, `quantity_was_defaulted`, and `generic_alternative` when a lower generic price exists.

@@ -1054,6 +1054,9 @@
   window.RxAgentHost = {
     whenReady: function () { return S.data ? Promise.resolve(S.data) : dataReady; },
     getList: function () { return S.list; },
+    getSelected: function () { return S.drug ? { drug: S.drug, qty: S.qty } : null; },        // the medicine open on the price card, for "price this one"
+    getSearchText: function () { return $('rx-search').value; },
+    getState: function () { return { tab: S.tab, demo: S.demo, selected: S.drug ? RX.clean(S.drug.n) : null, quantity: S.drug ? S.qty : null, search_text: RX.clean($('rx-search').value), list_count: S.list.length }; },
     setList: function (list) { S.list = list; renderList(); },
     showTab: function (id) { showTab(id, true); },
     showMedicine: function (drug, qty) {

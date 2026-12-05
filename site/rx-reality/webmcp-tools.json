@@ -21,7 +21,7 @@
         "properties": {
           "query": {
             "type": "string",
-            "description": "Words from the medicine name, e.g. \"atorvastatin 20\"."
+            "description": "Words from the medicine name, e.g. \"atorvastatin 20\". A whole question works too (\"What does acyclovir cost?\"): question words are ignored. Optional: the page's own search text is used when it is left out."
           },
           "limit": {
             "type": "integer",
@@ -49,15 +49,12 @@
             "description": "Optional filter by pricing unit."
           }
         },
-        "required": [
-          "query"
-        ],
         "additionalProperties": false
       }
     },
     {
       "name": "rx_price",
-      "description": "Price one medicine for a quantity: what pharmacies pay (wholesale, CMS NADAC) and the fair cash target. `medicine` must identify exactly one row; if it matches several you get the candidates back and must ask the person. quantity is a count of tablets/units for EA medicines, grams for GM and millilitres for ML. Omit quantity to use the default for the unit (30 / 15 / 30) and say so.",
+      "description": "Price one medicine for a quantity: what pharmacies pay (wholesale, CMS NADAC) and the fair cash target. `medicine` may be a name or a whole question (\"What does acyclovir cost?\"): question words are ignored. It must identify exactly one row; if it matches several you get the candidates back and must ask the person. If `medicine` is left out, the medicine open on the page is used (with the quantity shown there). quantity is a count of tablets/units for EA medicines, grams for GM and millilitres for ML. Omit quantity to use the default for the unit (30 / 15 / 30) and say so.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -72,9 +69,6 @@
             "description": "Amount in the medicine's own unit."
           }
         },
-        "required": [
-          "medicine"
-        ],
         "additionalProperties": false
       }
     },
@@ -86,12 +80,9 @@
         "properties": {
           "medicine": {
             "type": "string",
-            "description": "One medicine, as for rx_price."
+            "description": "One medicine, as for rx_price. Optional: the one open on the page is used when it is left out."
           }
         },
-        "required": [
-          "medicine"
-        ],
         "additionalProperties": false
       }
     },
@@ -120,7 +111,7 @@
         "properties": {
           "medicine": {
             "type": "string",
-            "description": "One medicine, as for rx_price."
+            "description": "One medicine, as for rx_price. Optional: the one open on the page is used when it is left out."
           },
           "reason": {
             "type": "string",
@@ -137,9 +128,6 @@
             "description": "Optional, used only in the message text."
           }
         },
-        "required": [
-          "medicine"
-        ],
         "additionalProperties": false
       }
     },
@@ -221,7 +209,7 @@
           },
           "medicine": {
             "type": "string",
-            "description": "For add and remove: one medicine, as for rx_price."
+            "description": "For add and remove: one medicine, as for rx_price (optional: the one open on the page)."
           },
           "quantity": {
             "type": "integer",

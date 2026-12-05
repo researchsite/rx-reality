@@ -335,3 +335,11 @@ def test_the_assumed_style_is_dashed_and_uses_design_tokens_only() -> None:
     block = css[css.index(".rw-rx-assumed {") : css.index("}", css.index(".rw-rx-assumed {"))]
     assert "dashed" in block and "var(--rw-orange" in block and "#" not in block
 
+
+
+def test_the_page_host_tells_the_agent_what_is_open_without_storing_it() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    for name in ("getSelected:", "getSearchText:", "getState:"):
+        assert name in app
+    state = app[app.index("getState:") : app.index("\n", app.index("getState:"))]
+    assert "RX.clean($('rx-search').value)" in state and "localStorage" not in state
