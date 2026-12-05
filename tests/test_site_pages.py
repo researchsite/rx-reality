@@ -146,7 +146,8 @@ def test_the_javascript_tests_pass() -> None:
     assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
 
 
-def test_the_quantity_box_keeps_the_priced_quantity_for_empty_zero_negative_and_text() -> None:
-    """The change handler only re-prices for a whole number of at least 1 (hand-checked in the browser; this pins the guard in the code)."""
+def test_the_app_uses_the_one_quantity_parser() -> None:
+    """Rule 10: both quantity handlers call RX.parseQty (tested in rx.test.js); the app holds no second copy of the check."""
     app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
-    assert "Number.isFinite(n) && n >= 1) setQty(n)" in app
+    assert app.count("RX.parseQty(") == 2
+    assert "Math.floor(Number(" not in app

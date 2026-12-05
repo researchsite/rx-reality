@@ -569,3 +569,20 @@ test('aiReplyOk: a cost word next to weeks of refills is not a price', () => {
   const d = byName('LISINOPRIL 10 MG TABLET');
   assert.equal(RX.aiReplyOk('Hi Dr. [NAME], my cost for LISINOPRIL 10 MG TABLET over 2 weeks of refills is a worry, could we talk?', d).ok, true);
 });
+
+test('parseQty: whole numbers from 1 are used (clamped to 9999); empty, 0, negative, text and non-finite mean keep the priced quantity', () => {
+  assert.equal(RX.parseQty('45'), 45);
+  assert.equal(RX.parseQty(' 7 '), 7);
+  assert.equal(RX.parseQty('2.9'), 2);
+  assert.equal(RX.parseQty('1'), 1);
+  assert.equal(RX.parseQty('9999'), 9999);
+  assert.equal(RX.parseQty('10000'), 9999);
+  assert.equal(RX.parseQty('99999999999999999999'), 9999);
+  ['', '   ', '0', '0.5', '-5', 'abc', 'NaN', 'Infinity', null, undefined].forEach((v) => assert.equal(RX.parseQty(v), null, String(v)));
+});
+
+test('aiReplyOk: a unit word that only starts like a listed one (daysworth, mgmt) is not a quantity', () => {
+  const d = byName('LISINOPRIL 10 MG TABLET');
+  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], LISINOPRIL 10 MG TABLET would cost 15 mgmt fee, please help.', d).ok, false);
+  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], LISINOPRIL 10 MG TABLET would cost 25 daysworth, please help.', d).ok, false);
+});

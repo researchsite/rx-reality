@@ -237,6 +237,13 @@
     return '$' + (decimals < 2 ? s + '00'.slice(0, 2 - decimals) : s);
   }
 
+  // What a person typed into the quantity box: a whole number of at least 1 (clamped to MAX_QTY), or null for empty, 0, negative, text.
+  // null means "keep the quantity that is priced".
+  function parseQty(value) {
+    var n = Math.floor(Number(String(value == null ? '' : value).trim() === '' ? NaN : value));
+    return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_QTY) : null;
+  }
+
   // A sensible quantity after switching to another form: kept when the unit is the same, else that unit's default.
   function qtyForUnit(qty, fromUnit, toUnit) { return fromUnit === toUnit ? cleanQty(qty, toUnit) : unitInfo(toUnit).defaultQty; }
 
@@ -315,7 +322,7 @@
   var AI_REPLY_MIN = 20;
   var NAME_SLOT = '[NAME]';
   // A currency sign or word, a percentage, cents, an amount like 5.00, or a cost word followed by a number.
-  var PRICE_WORDS = /[$\u20ac\u00a3%]|\busd\b|\bdollars?\b|\bbucks?\b|\bcents?\b|\bpercent(?:age)?\b|\d+\.\d{2}\b|\b(?:cost|costs|costing|price|priced|pay|paying|charge|charged)\b[^.]{0,20}?\b\d+\b(?!\s*(?:tablets?|capsules?|pills?|units?|mg|ml|gm|grams?|days?|doses?|refills?|months?|weeks?\b))/;
+  var PRICE_WORDS = /[$\u20ac\u00a3%]|\busd\b|\bdollars?\b|\bbucks?\b|\bcents?\b|\bpercent(?:age)?\b|\d+\.\d{2}\b|\b(?:cost|costs|costing|price|priced|pay|paying|charge|charged)\b[^.]{0,20}?\b\d+\b(?!\s*(?:tablets?|capsules?|pills?|units?|mg|ml|gm|grams?|days?|doses?|refills?|months?|weeks?)\b)/;
 
   // Like clean(), but keeps line breaks (a message has paragraphs); at most one blank line in a row.
   function cleanBlock(text) {
@@ -392,7 +399,7 @@
     rankSearch: rankSearch, baseName: baseName, siblings: siblings, goodRxSlug: goodRxSlug, goodRxUrl: goodRxUrl,
     pharmacistScript: pharmacistScript, doctorMessage: doctorMessage,
     validateDrugs: validateDrugs, loadDrugs: loadDrugs,
-    typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit,
+    typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit, parseQty: parseQty,
     cardModel: cardModel, describeLoadError: describeLoadError, formsView: formsView, savingLine: savingLine,
     reasonKey: reasonKey, handoff: handoff, copyText: copyText,
     cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fillDoctorName: fillDoctorName, describeAiError: describeAiError, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON

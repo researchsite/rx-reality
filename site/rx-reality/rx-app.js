@@ -24,7 +24,7 @@
   };
   var loadGen = RX.generation();      // a newer load or Clear makes an older answer stale (rule 8)
   var loadCtl = null;
-  var footerText = null;              // the footer note as written in index.html, kept so a later load can put it back
+  var footerText = document.getElementById('rx-footer-note').textContent;   // as written in index.html, kept so a later load can put it back
   var aiGen = RX.generation();        // a newer ask, another drug or reason, or Clear makes an older model answer stale (rule 8)
   var aiCtl = null;
   var AI_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
@@ -55,12 +55,14 @@
 
   function ready(data) {
     S.data = data;
+    S.drug = null;                                // a selection of the old file must not outlive it
+    $('rx-detail').hidden = true;
+    $('rx-hint').hidden = false;
     $('rx-state').hidden = true;
     $('rx-asof').textContent = 'CMS NADAC as of ' + RX.clean(data.as_of);
     $('rx-kpi-count').textContent = data.count.toLocaleString('en-US');
     $('rx-sample-badge').hidden = !/^SAMPLE/.test(data.source);
     var note = $('rx-footer-note');
-    if (footerText === null) footerText = note.textContent;
     note.textContent = $('rx-sample-badge').hidden ? footerText : 'This page is showing SAMPLE data: ' + RX.clean(data.source) + '. These are not real prices.';
     $('rx-layout').hidden = false;
     onReady();
@@ -143,7 +145,7 @@
   // ---------------------------------------------------------------------------------------------------------------
   // The price card
   function select(d) {
-    if (d === S.drug) return;           // nothing changed: keep the quantity, the scripts and any reworded message
+    if (d === S.drug) { focusDetail(); return; }   // nothing changed: keep the quantity, the scripts and any reworded message
     var from = S.drug ? S.drug.u : null;
     S.qty = from == null ? RX.unitInfo(d.u).defaultQty : RX.qtyForUnit(S.qty, from, d.u);
     S.drug = d;
@@ -153,6 +155,10 @@
     updateCard();
     onSelect();
     render();
+    focusDetail();
+  }
+
+  function focusDetail() {
     var title = $('rx-sel-name');
     title.setAttribute('tabindex', '-1');
     title.focus({ preventScroll: true });
@@ -171,14 +177,14 @@
     var input = el('input', { type: 'number', id: 'rx-qty-custom', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'aria-label': 'Custom quantity in ' + m.unitLabel });
     input.value = String(S.qty);
     input.addEventListener('input', function () {
-      var n = Math.floor(Number(input.value));
-      if (input.value !== '' && Number.isFinite(n) && n >= 1) setQty(n);
+      var n = RX.parseQty(input.value);
+      if (n !== null) setQty(n);
     });
     input.addEventListener('change', function () {
-      var n = Math.floor(Number(input.value));
-      if (input.value !== '' && Number.isFinite(n) && n >= 1) setQty(n);   // empty, 0, negative or text keeps the quantity that was priced
+      var n = RX.parseQty(input.value);
+      if (n !== null) setQty(n);                // empty, 0, negative or text keeps the quantity that was priced
       input.value = String(S.qty);
-      updateCard();
+      updateCard();                             // refreshes the "Priced for" hint after the box is corrected
     });
     box.appendChild(input);
     box.appendChild(el('span', { className: 'rw-rx-qty-hint', id: 'rx-qty-hint' }, ''));
