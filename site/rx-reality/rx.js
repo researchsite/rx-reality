@@ -386,7 +386,7 @@
   // `codes` are NCPDP reject codes as pharmacies see them; `words` are phrases that appear in the message text.
   // `reason` is the PLAYBOOKS script that fits, or null when no script helps (then the card says what to ask instead).
   var DENIALS = [
-    { id: 'prior-auth', codes: ['75'], words: [/prior auth/i, /pre-?auth/i, /\bPA\s+(?:is\s+)?(?:required|needed|denied)/i, /authorization (?:is )?required/i],
+    { id: 'prior-auth', codes: ['75'], words: [/prior auth/i, /pre-?auth/i, /\bPA\s*[:\-]?\s*(?:is\s+)?(?:req|required|needed|denied)/i, /\b(?:requires?|needs?)\s+PA\b/i, /\bPA\s+on file\b/i, /authorization (?:is )?required/i],
       title: 'Prior authorization needed',
       plain: 'Your plan will pay only after your doctor gets its approval first. Nothing is wrong with the prescription. The pharmacy cannot bill the plan until the doctor\'s office sends the plan a request, which can take a few days.',
       ask: ['Can I have a few days\' supply now, or what is the cash price today?', 'Can you tell my doctor\'s office that the plan needs a prior authorization, and what the plan\'s fax or phone number is?'],
@@ -426,7 +426,7 @@
       plain: 'The plan says a different insurance (for example Medicare, Medicaid or a second plan) pays first. The pharmacy has to bill that one before this plan.',
       ask: ['Which insurer does the plan say should be billed first?', 'Can you bill that one, then this plan for what is left?'],
       reason: null },
-    { id: 'paperwork', codes: [], words: [/\bM\/I\b/i, /\b(?:missing|invalid)\b[^.]{0,30}\b(?:id|npi|number|field|data|information|info|code|date|dob)\b/i, /not on file/i],
+    { id: 'paperwork', codes: [], words: [/\bM\/I\b/i, /\b(?:missing|invalid)\b[^.]{0,30}\b(?:id|npi|ndc|prescriber|quantity|days?|number|field|data|information|info|code|date|dob)\b/i, /not on file/i],
       title: 'A detail on the claim is missing or wrong',
       plain: 'The claim had a missing or wrong detail (such as the doctor\'s ID, the drug code or your birth date). This is usually a paperwork fix the pharmacy can make with a phone call, not a refusal to pay.',
       ask: ['Which detail was missing or wrong, and can you correct it now?', 'Do you need anything from me or from my doctor\'s office?'],
@@ -478,6 +478,8 @@
     var matches = DENIALS.filter(function (d) {
       return d.codes.some(function (c) { return codes.indexOf(c) !== -1; }) || d.words.some(function (w) { return w.test(text); });
     });
+    // A coverage problem for the PERSON outranks "the drug is not covered": both can match the same words.
+    if (matches.some(function (d) { return d.id === 'coverage'; })) matches = matches.filter(function (d) { return d.id !== 'not-covered'; });
     return { empty: false, matches: matches, codes: codes };
   }
 
@@ -537,7 +539,7 @@
 
   // Words for matching: lower case, "20mg" -> "20 mg", plural -> singular ("tablets" -> "tablet").
   function scanWords(text) {
-    return clean(text).toLowerCase().replace(/\.(?=\s|$)/g, '').replace(/(\d)([a-z])/g, '$1 $2').replace(/[^a-z0-9.%\/ ]+/g, ' ').split(/\s+/).filter(Boolean)
+    return clean(text).toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\.(?=\s|$)/g, '').replace(/(\d)([a-z])/g, '$1 $2').replace(/[^a-z0-9.%\/ ]+/g, ' ').split(/\s+/).filter(Boolean)
       .map(function (w) { return w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w; }).join(' ');
   }
 

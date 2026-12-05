@@ -783,3 +783,16 @@ test('explainDenial: "patient is not covered" is the coverage card only; a state
   assert.deepEqual(ids('missing prescriber ID'), ['paperwork']);
   assert.deepEqual(ids('M/I Prescriber ID'), ['paperwork']);
 });
+
+test('explainDenial: more ways to write prior authorization and paperwork, and coverage outranks not-covered', () => {
+  const ids = (t) => RX.explainDenial(t).matches.map((m) => m.id);
+  ['PA req', 'PA: required', 'Requires PA', 'needs PA', 'PA on file needed', 'PA - needed'].forEach((t) => assert.deepEqual(ids(t), ['prior-auth'], t));
+  ['Invalid NDC', 'Missing prescriber', 'Invalid days supply', 'Missing quantity'].forEach((t) => assert.deepEqual(ids(t), ['paperwork'], t));
+  assert.deepEqual(ids('Reject 65: patient is not covered, not covered'), ['coverage']);
+});
+
+test('scanWords: a thousands separator in a strength does not split it', () => {
+  assert.equal(RX.scanWords('Metformin 1,000 mg'), 'metformin 1000 mg');
+  const rows = [plain('METFORMIN 1000 MG TABLET'), plain('METFORMIN 500 MG TABLET')];
+  assert.deepEqual(RX.matchScan(rows, { drug: 'Metformin', strength: '1,000 mg', form: 'tablet' }).matches.map((d) => d.n), ['METFORMIN 1000 MG TABLET']);
+});

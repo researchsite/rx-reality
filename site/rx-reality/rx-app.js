@@ -401,6 +401,7 @@
     var out = $('rx-deny-out');
     var r = RX.explainDenial($('rx-deny-text').value);
     out.textContent = '';
+    denyNotes = [];                    // the cards are rebuilt, so their old notes are gone
     if (r.empty) return;
     if (!r.matches.length) {
       out.appendChild(message('We do not recognise that message', 'Ask the pharmacist: "What exactly did the plan say, and what reject code did it return?" Then paste the code or the words here.'));
