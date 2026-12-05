@@ -5,6 +5,17 @@ One place to track what reviewers found, what was decided and where it stands. A
 **Status values:** `Fixed` (a change and a test), `Partly` (some of it fixed, the rest has its own open row), `Declined` (not changed, with evidence), `Open` (not decided or not done yet).
 **Severity** is the reviewer's word (critical, major, minor, trivial). The quality gate in `AGENTS.md` applies: major and above must be fixed or declined with evidence by a person.
 
+## Scoreboard (update after every round)
+
+| Reviewer | Rounds | Found | Valid and fixed | Valid, partly fixed | Valid, fixed a different way | Rejected as wrong | Still to do |
+|---|---|---|---|---|---|---|---|
+| **CodeRabbit CLI** (R1, whole branch `feat/agent-tools-scan-prices`) | 1 | **25** | **23** | **1** (F17) | **1** (F9: the rule was out of date) | **0** | 1 follow-up (L15) and 2 decisions for the owner (F2, F9) |
+| Built-in `/code-review` (earlier, 13 rounds over the ETL, the page, the scans and the tabs) | 13 | about 119 | about 76 | not tracked | not tracked | 0 | about 41 reports of Low items, mostly repeats; the 16 distinct ones still open are L1 to L16 below |
+
+How reliable these numbers are: the CodeRabbit row is exact (every finding has its own row in R1). The built-in row is **reconstructed from my round summaries, not logged finding by finding**, so treat it as an estimate (plus or minus a few). Nothing was rejected as wrong in either: where I disagreed (F9) the finding was right and the rule was stale.
+
+**Next round:** run CodeRabbit on every branch of the stack (commands in `_private/PUBLISH_CHECKLIST.md`), paste the output, and each finding becomes a row here: R2, R3 and so on. The totals above are then recomputed.
+
 ## Rounds
 
 ### R1: CodeRabbit CLI, branch `feat/agent-tools-scan-prices` against `main`, 2026-12-05
