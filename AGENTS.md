@@ -79,8 +79,8 @@ page ships).
    note, the insurance message, the prescription photo and the optional note for the on-device model stay in memory in the tab. No `localStorage`,
    `sessionStorage`, cookie or IndexedDB for them, no request that carries them. The only thing sent to the
    on-device model is non-identifying context (drug name, reason, quantity, the person's optional note), and
-   only when the person turns it on (a prescription photo is the one exception to "non-identifying": it goes to the on-device model
-   only, and the model is told to return no names). Analytics counts page views and clicks only: every input and every area that
+   only when the person turns it on (a prescription photo and a rejection-notice photo are the two exceptions to "non-identifying": a photo
+   goes to the on-device model only, and the model is told to return no names, member IDs, claim numbers or amounts). Analytics counts page views and clicks only: every input and every area that
    shows what a person typed carries `data-clarity-mask="True"`, and `tests/test_site_pages.py` fails when one
    loses it.
    Applies to: everything in `site/rx-reality/`.

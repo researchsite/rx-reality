@@ -12,6 +12,8 @@
   // The one formula (AGENTS.md rules 1 and 10): fair cash = wholesale x 1.15 + a flat dispensing fee.
   var MARGIN_MULTIPLIER = 1.15;
   var DISPENSING_FEE = 6.0;
+  var MARGIN_PERCENT = Math.round((MARGIN_MULTIPLIER - 1) * 100);                 // 15
+  var FORMULA_SHORT = '+' + MARGIN_PERCENT + '% + $' + DISPENSING_FEE.toFixed(0);   // "+15% + $6"
   var MIN_DRUGS = 1; // the page accepts any non-empty file; the ETL's fail-loud guard (>= 1,000) protects the real one
   var MAX_QTY = 9999;
   var SEARCH_LIMIT = 25;
@@ -100,7 +102,7 @@
   }
 
   // One conversion to whole cents, used for the card, every line and every total, so a shown amount and a sum of shown amounts always agree.
-  function toCents(n) { return Math.round(Number(n) * 100); }
+  function toCents(n) { return Math.round(Number((Number(n) * 100).toPrecision(12))); }
   function centsText(c) { return '$' + (c / 100).toFixed(2); }
   function money(n) { return centsText(toCents(n)); }
 
@@ -335,28 +337,37 @@
     return String(text == null ? '' : text).replace(BAD, ' ').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
+  var GREETING = 'Hi Dr. ' + NAME_SLOT + ', ';
+  // The part of the template that asks for something. It is fixed text: the model may not rewrite it, only put a friendly line around it.
+  function fixedRequest(key, drug) { return fill(PLAYBOOKS[key].doc, { DRUG: clean(drug.n), NAME: NAME_SLOT }).slice(GREETING.length); }
+
   function aiPrompt(reason, drug, qty, note) {
     var key = reasonKey(reason);
     var extra = clean(note).slice(0, AI_NOTE_MAX);
     var q = cleanQty(qty, drug.u);
     return [
-      'Reword this short patient message to a doctor\'s office so it is polite, clear and under 90 words. Plain text only, no markdown, no list.',
+      'Write a short, polite message to a doctor\'s office. Plain text only, no markdown, no list, under 90 words.',
       'Begin exactly with "Hi Dr. ' + NAME_SLOT + ',". Write in the first person.',
-      'Keep the medicine name exactly as written here: ' + clean(drug.n) + '.',
-      'Do not mention any price, cost figure, dollar amount or percentage. Do not add medical advice.',
+      'You may add ONE friendly sentence before the request and ONE after it. Nothing else.',
+      'The request must appear EXACTLY as written here, word for word. Do not change, shorten or add to it: ' + fixedRequest(key, drug),
+      'Do not ask for anything else. Do not suggest stopping, changing, cancelling or replacing any medicine. No medical advice. No price, cost, number or percentage.',
       'Situation: ' + PLAYBOOKS[key].label + '. Quantity discussed: ' + q + ' ' + unitInfo(drug.u).label + '.',
-      'Starting message: ' + fill(PLAYBOOKS[key].doc, { DRUG: clean(drug.n), NAME: NAME_SLOT }),
       extra ? 'The patient also wants to say: ' + extra : ''
     ].filter(Boolean).join('\n');
   }
 
   // Spelled-out numbers other than "one": a price can be written without a digit ("fifty a month").
   var NUMBER_WORDS = /\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|dozen|half|double|triple)\b/;
+  // Words that would make the added sentences a clinical instruction of their own.
+  var CLINICAL_WORDS = /\b(?:cancel(?:l?ed|l?ing)?|stop(?:ped|ping)?|discontinu\w*|switch\w*|replac\w*|chang\w*|lower\w*|rais\w*|increas\w*|decreas\w*|doubl\w*|skip\w*|taper\w*|dose|doses|dosage|instead|rather than|do not|don't|not to)\b/i;
+  var AI_EXTRA_WORDS_MAX = 45;
 
   // Is the model's reply fit to show? Returns {ok:true, text} or {ok:false, why}.
-  // The page cannot check what a model says about money, so it allows no number at all that it did not give: the only digits a reply may
-  // contain are those of the medicine's own name, the quantity it was asked about and the person's own note (ctx = {qty, note}).
-  // No spelled-out number either. Anything else is dropped and the page keeps the template.
+  // 1. The clinical request is the template's own sentence, word for word: the model cannot swap it for another (cancel, change, stop).
+  // 2. What it adds (around the request) is at most AI_EXTRA_WORDS_MAX words and carries no clinical instruction word.
+  // 3. No number the page did not give: only the medicine name's digits, the quantity asked about and the person's own note (ctx = {qty, note, reason}),
+  //    and no spelled-out number. The keyword filter for money stays as a second layer.
+  // Anything else is dropped and the page keeps the template.
   function aiReplyOk(raw, drug, ctx) {
     var text = cleanBlock(raw);
     if (text.length > AI_REPLY_MAX) return { ok: false, why: 'The model wrote far more than a short message.' };
@@ -364,6 +375,14 @@
     var name = clean(drug.n).toLowerCase();
     if (text.toLowerCase().indexOf(name) === -1) return { ok: false, why: 'The model changed the medicine name.' };
     if (text.indexOf(NAME_SLOT) === -1) return { ok: false, why: 'The model dropped the greeting.' };
+    var squash = function (t) { return String(t).replace(/\s+/g, ' ').trim().toLowerCase(); };
+    var request = squash(fixedRequest(reasonKey(ctx && ctx.reason), drug));
+    var flat = squash(text);
+    var at = flat.indexOf(request);
+    if (at === -1) return { ok: false, why: 'The model changed the request to the doctor, so the standard message stays.' };
+    var extra = (flat.slice(0, at) + ' ' + flat.slice(at + request.length)).replace(squash(NAME_SLOT), ' ').replace(/hi dr\.?\s*,?/g, ' ');
+    if (extra.split(/\s+/).filter(Boolean).length > AI_EXTRA_WORDS_MAX) return { ok: false, why: 'The model added too much around the request.' };
+    if (CLINICAL_WORDS.test(extra)) return { ok: false, why: 'The model added an instruction of its own, so the standard message stays.' };
     var rest = text.toLowerCase().split(name).join(' ');        // the medicine's own name contains digits ("5 MG")
     if (PRICE_WORDS.test(rest)) return { ok: false, why: 'The model mentioned a price, which it must not do.' };
     var allowed = String((ctx && ctx.qty) || '') + ' ' + String((ctx && ctx.note) || '');
@@ -402,10 +421,10 @@
     { id: 'prior-auth', codes: ['75'], words: [/prior auth/i, /pre-?auth/i, /\bPA\s*[:\-]?\s*(?:is\s+)?(?:req|required|needed|denied)/i, /\b(?:requires?|needs?)\s+PA\b/i, /\bPA\s+on file\b/i, /authorization (?:is )?required/i],
       term: 'prior-auth',
       title: 'Prior authorization needed',
-      plain: 'Your plan will pay only after your doctor gets its approval first. Nothing is wrong with the prescription. The pharmacy cannot bill the plan until the doctor\'s office sends the plan a request, which can take a few days.',
-      ask: ['Can I have a few days\' supply now, or what is the cash price today?', 'Can you tell my doctor\'s office that the plan needs a prior authorization, and what the plan\'s fax or phone number is?'],
+      plain: 'Your plan wants your doctor\'s office to send it a request first (a prior authorization), and the plan then decides whether to approve it. Nothing is wrong with the prescription. The pharmacy cannot bill the plan until that request is approved, which can take a few days.',
+      ask: ['Can I have a few days\' supply now, or what is the cash price today?', 'Can you tell my doctor\'s office that the plan needs a prior authorization request, and what the plan\'s fax or phone number is?'],
       reason: 'prior-auth' },
-    { id: 'not-covered', codes: ['70'], words: [/(?<!(?:patient|member)(?: is| was)? )not covered/i, /non-?formulary/i, /not on (?:the )?formulary/i, /plan exclusion/i, /benefit exclusion/i, /excluded/i],
+    { id: 'not-covered', codes: ['70'], words: [/(?<!(?:patient|member|cardholder|beneficiary)(?: is| was)?(?: currently)? )not covered/i, /non-?formulary/i, /not on (?:the )?formulary/i, /plan exclusion/i, /benefit exclusion/i, /excluded/i],
       term: 'formulary',
       title: 'This drug is not on your plan\'s list',
       plain: 'Your plan does not pay for this particular drug (it is "non-formulary" or excluded). A different drug, or a generic version, may be covered. Your doctor can also ask the plan for an exception.',
@@ -435,7 +454,7 @@
       plain: 'This is not really an insurance denial. A safety check flagged something, such as two drugs that interact or two drugs that do the same job. The pharmacist has to review it, and often only needs to call your doctor.',
       ask: ['What did the safety check find?', 'Can you call my doctor to confirm it is fine, and fill it after that?'],
       reason: null },
-    { id: 'coverage', codes: ['65', '67', '68', '69'], words: [/not covered patient/i, /(?:patient|member) (?:is |was )?not covered/i, /coverage (?:has )?(?:terminated|expired|ended|inactive)/i, /\binactive\b/i, /not eligible/i, /eligibility/i, /member not found/i, /filled (?:before|after) coverage/i],
+    { id: 'coverage', codes: ['65', '67', '68', '69'], words: [/not covered patient/i, /(?:patient|member|cardholder|beneficiary) (?:is |was )?(?:currently )?not covered/i, /coverage (?:has )?(?:terminated|expired|ended|inactive)/i, /\binactive\b/i, /not eligible/i, /eligibility/i, /member not found/i, /filled (?:before|after) coverage/i],
       term: null,
       title: 'The plan says you are not covered right now',
       plain: 'The plan does not show active coverage for you on this date. It can be a lapsed policy, a new plan the pharmacy does not have yet, or a typo in your member ID.',
@@ -453,7 +472,7 @@
       plain: 'The claim had a missing or wrong detail (such as the doctor\'s ID, the drug code or your birth date). This is usually a paperwork fix the pharmacy can make with a phone call, not a refusal to pay.',
       ask: ['Which detail was missing or wrong, and can you correct it now?', 'Do you need anything from me or from my doctor\'s office?'],
       reason: null },
-    { id: 'no-refills', codes: [], words: [/no refills?/i, /refills? (?:remaining|exceeded|authorization)/i, /prescription (?:has )?expired/i, /expired prescription/i, /out of refills/i],
+    { id: 'no-refills', codes: [], words: [/\b(?:no|zero|0)\s+(?:more\s+)?refills?\b/i, /\brefills? (?:exceeded|exhausted|used up)\b/i, /prescription (?:has )?expired/i, /expired prescription/i, /out of refills/i],
       term: 'refills',
       title: 'No refills left, or the prescription expired',
       plain: 'The prescription has used all its refills or is too old to fill. The pharmacy needs a new prescription from your doctor. This is not an insurance problem.',
@@ -495,6 +514,8 @@
     return found.map(function (c) { return String(Number(c)); }).filter(function (c, i, all) { return all.indexOf(c) === i; });
   }
 
+  var PATIENT_NOT_COVERED = /\b(?:patient|member|cardholder|beneficiary)(?: is| was)?(?: currently)? not covered\b/gi;
+
   // What the insurance message means. Returns {empty, matches[], codes[]}; never echoes the person's text back.
   function explainDenial(raw) {
     var text = cleanBlock(raw).slice(0, 2000);
@@ -505,7 +526,10 @@
     });
     // A coverage problem for the PERSON outranks "the drug is not covered" when both only matched the same WORDS. Code 70 is explicit: it stays.
     if (matches.some(function (d) { return d.id === 'coverage'; })) {
-      matches = matches.filter(function (d) { return d.id !== 'not-covered' || d.codes.some(function (c) { return codes.indexOf(c) !== -1; }); });
+      var withoutPatientPhrase = text.replace(PATIENT_NOT_COVERED, ' ');      // what is left after the patient phrase is taken out is the drug's own wording
+      matches = matches.filter(function (d) {
+        return d.id !== 'not-covered' || d.codes.some(function (c) { return codes.indexOf(c) !== -1; }) || d.words.some(function (w) { return w.test(withoutPatientPhrase); });
+      });
     }
     return { empty: false, matches: matches, codes: codes };
   }
@@ -575,9 +599,10 @@
     }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, why: 'The answer was not readable.' };
     var list = Array.isArray(obj.medicines) ? obj.medicines : [obj];
-    var items = list.slice(0, SCAN_ITEMS_MAX).map(oneScanItem).filter(Boolean);
+    var considered = list.slice(0, SCAN_ITEMS_MAX);
+    var items = considered.map(oneScanItem).filter(Boolean);
     if (!items.length) return { ok: false, why: 'No medicine name was found in the photo.' };
-    return { ok: true, items: items, skipped: list.length - items.length };
+    return { ok: true, items: items, skipped: considered.length - items.length, overLimit: Math.max(0, list.length - SCAN_ITEMS_MAX) };
   }
 
   // --- Reading a rejection notice (the same on-device model; the text is then explained by the fixed table above) -----------------
@@ -610,13 +635,14 @@
     }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, why: 'The answer was not readable.' };
     var list = Array.isArray(obj.rejections) ? obj.rejections : [obj];
-    var items = list.slice(0, SCAN_ITEMS_MAX).map(function (r) {
+    var considered = list.slice(0, SCAN_ITEMS_MAX);
+    var items = considered.map(function (r) {
       if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
       var message = typeof r.message === 'string' ? cleanBlock(r.message).slice(0, 300) : '';
       return message ? { medicine: typeof r.medicine === 'string' ? clean(r.medicine).slice(0, 80) : '', message: message } : null;
     }).filter(Boolean);
     if (!items.length) return { ok: false, why: 'No rejection message was found in the photo.' };
-    return { ok: true, items: items, skipped: Math.min(list.length, SCAN_ITEMS_MAX) - items.length };
+    return { ok: true, items: items, skipped: considered.length - items.length, overLimit: Math.max(0, list.length - SCAN_ITEMS_MAX) };
   }
 
   // Words for matching: lower case, "20mg" -> "20 mg", plural -> singular ("tablets" -> "tablet").
@@ -631,6 +657,31 @@
     return (query.match(/\d+(?:\.\d+)?/g) || []).every(function (n) {
       return new RegExp('(^|[^0-9.])' + n.replace('.', '\\.') + '([^0-9.]|$)').test(lower);
     });
+  }
+
+  // Strength as pairs: "5 mg" is the pair (5, mg). A row named "DRUG 5 MCG/10 MG" has (5, mcg) and (10, mg): it is not "5 mg".
+  var STRENGTH_PAIR = /(\d+(?:\.\d+)?)\s*(mg|mcg|ug|gm|grams?|g|ml|iu|units?|meq|mmol)(?![a-z])|(\d+(?:\.\d+)?)\s*%/g;
+  var UNIT_NAME = { ug: 'mcg', gm: 'g', gram: 'g', grams: 'g', unit: 'unit', units: 'unit' };
+  function strengthPairs(text) {
+    var out = [], m;
+    var re = new RegExp(STRENGTH_PAIR.source, 'g');
+    var lower = String(text).toLowerCase();
+    while ((m = re.exec(lower))) out.push(m[3] !== undefined ? m[3] + '%' : m[1] + (has(UNIT_NAME, m[2]) ? UNIT_NAME[m[2]] : m[2]));
+    return out;
+  }
+  function pairsAgree(query, name) {
+    var have = strengthPairs(name);
+    return strengthPairs(query).every(function (p) { return have.indexOf(p) !== -1; });
+  }
+  // Both checks: every number of the question is a whole number of the row, and every "number + unit" of the question is that pair of the row.
+  function strengthAgrees(query, name) { return numbersAgree(query, name) && pairsAgree(query, name); }
+
+  // Only a row whose own first word IS the prescribed medicine counts as verified: LOSARTAN-HYDROCHLOROTHIAZIDE is not "losartan".
+  function ingredientVerified(scanDrug, rowName) {
+    var plain = function (w) { return String(w).toLowerCase().replace(/s$/, ''); };
+    var want = scanWords(scanDrug).split(' ')[0];
+    var have = String(rowName).toLowerCase().split(/\s+/)[0];
+    return !!want && plain(want) === plain(have);
   }
 
   // What a prescription's quantity counts: a plain count (tablets, patches, units, or the word "count"), unknown (no unit was given: never assumed), grams, millilitres, a device that is one priced piece (inhaler, pen,
@@ -648,11 +699,17 @@
   // The quantity to price for a picked medicine, or null and a note telling the person what to set. The number is used only when what it
   // counts agrees with how the medicine is priced (EA: a count or one device such as an inhaler; GM: grams; ML: millilitres).
   // Otherwise "1 tube" would price 1 gram, and a wrong amount is a wrong price (rule 1).
+  // "1 vial" fits a product whose name says VIAL, not a tablet: the device word must be in the product's own name.
+  function deviceInName(unitText, name) {
+    var word = clean(unitText).toLowerCase().replace(/\./g, '').replace(/s$/, '');
+    return !!word && String(name).toLowerCase().indexOf(word) !== -1;
+  }
+
   function scanQuantity(drug, scan) {
     if (scan.quantity === null || scan.quantity === undefined) return { qty: null, note: 'The prescription gave no quantity, so set it yourself.' };
     var kind = unitKind(scan.quantityUnit);
     if (kind === 'unknown') return { qty: null, note: 'The prescription gave ' + scan.quantity + ' without saying what it counts (tablets, grams, a tube?). Type the real amount in ' + unitInfo(drug.u).label + ' yourself.' };
-    var fits = drug.u === 'EA' ? (kind === 'count' || kind === 'device') : drug.u === 'GM' ? kind === 'gram' : kind === 'ml';
+    var fits = drug.u === 'EA' ? (kind === 'count' || (kind === 'device' && deviceInName(scan.quantityUnit, drug.n))) : drug.u === 'GM' ? kind === 'gram' : kind === 'ml';
     if (fits) return { qty: scan.quantity, note: '' };
     var per = drug.u === 'EA' ? 'piece (tablet, capsule, patch or one device)' : drug.u === 'GM' ? 'gram' : 'millilitre';
     var said = scan.quantity + (clean(scan.quantityUnit) ? ' ' + clean(scan.quantityUnit) : '');
@@ -678,9 +735,10 @@
       var q = scanWords([t.name, t.strength ? scan.strength : '', t.form ? formWord : ''].join(' '));
       if (!q || seen[q]) continue;
       seen[q] = true;
-      var found = rankSearch(drugs, q, Infinity).filter(function (d) { return numbersAgree(q, d.n); }).slice(0, 5);
-      // "exact" = the strength AND, when the prescription gave one, the form were both part of the query that matched.
-      if (found.length) return { query: q, matches: found, exact: !!scan.strength && t.strength && (!scan.form || t.form) };
+      var found = rankSearch(drugs, q, Infinity).filter(function (d) { return strengthAgrees(q, d.n); }).slice(0, 5);
+      // "exact" = the strength AND, when the prescription gave one, the form were part of the query that matched, AND a row IS the prescribed
+      // ingredient (not a combination that merely contains the word). Anything else stays a candidate the person must pick.
+      if (found.length) return { query: q, matches: found, exact: !!scan.strength && t.strength && (!scan.form || t.form) && found.some(function (d) { return ingredientVerified(scan.drug, d.n); }) };
     }
     return { query: scanWords(scan.drug), matches: [], exact: false };
   }
@@ -689,7 +747,7 @@
   var GLOSSARY = {
     'nadac': { label: 'NADAC', plain: 'The average price US pharmacies actually pay to buy a drug, published every week by Medicare and Medicaid (CMS). It is what the drug costs the pharmacy, not what you are charged.' },
     'wholesale': { label: 'Pharmacy wholesale', plain: 'What the pharmacy pays to get the medicine. A fair price for you is a bit higher, because the pharmacy has to cover its costs and make a small profit.' },
-    'fair-cash': { label: 'Fair cash target', plain: 'A reasonable price to pay in cash without insurance: the wholesale price plus 15%, plus $6 for the pharmacist\'s work. Use it as a starting point when you talk to the pharmacy. It is not a quote.' },
+    'fair-cash': { label: 'Fair cash target', plain: 'A reasonable price to pay in cash without insurance: the wholesale price plus ' + MARGIN_PERCENT + '%, plus $' + DISPENSING_FEE.toFixed(0) + ' for the pharmacist\'s work. Use it as a starting point when you talk to the pharmacy. It is not a quote.' },
     'per-unit': { label: 'Price per unit', plain: 'The cost of one tablet, one gram or one millilitre. Multiply it by how much you get to see the total.' },
     'unit-ea': { label: 'EA (each)', plain: 'Priced per piece: one tablet, one capsule, one patch or one inhaler.' },
     'unit-gm': { label: 'GM (gram)', plain: 'Priced per gram. Creams and ointments are sold this way, so a 30 g tube is 30 grams.' },
@@ -701,7 +759,7 @@
     'otc': { label: 'OTC (over the counter)', plain: 'You can buy it without a prescription. Your insurance may not pay for it.' },
     'rx': { label: 'Prescription (Rx)', plain: 'You need a doctor\'s prescription to get this medicine.' },
     'ndc': { label: 'NDC', plain: 'An 11-digit number on the box that identifies exactly one product, like a barcode for medicines.' },
-    'prior-auth': { label: 'Prior authorization', plain: 'Your insurance wants your doctor to ask for approval before it will pay for this medicine. It often takes a few days.' },
+    'prior-auth': { label: 'Prior authorization', plain: 'Your insurance wants your doctor\'s office to ask for approval first, and the insurance decides whether to give it. It often takes a few days.' },
     'formulary': { label: 'Formulary', plain: 'The list of medicines your insurance plan agrees to pay for. A drug that is not on it is called non-formulary.' },
     'step-therapy': { label: 'Step therapy', plain: 'Your insurance wants you to try a cheaper medicine first. It pays for this one only if the cheaper one did not work for you.' },
     'quantity-limit': { label: 'Quantity limit', plain: 'The most your insurance will pay for at one time, for example 30 tablets a month.' },
@@ -785,9 +843,10 @@
     return { rows: rows, count: rows.length, wholesale: centsText(wholesale), fairCash: centsText(fair), full: rows.length >= LIST_MAX };
   }
   // The text of the Copy button, built from the same view the page draws (rule 9).
-  function listText(view, asOf) {
+  function listText(view, asOf, source) {
+    var sample = /^SAMPLE/.test(String(source || ''));
     var lines = view.rows.map(function (r) { return '- ' + r.name + ', ' + r.qty + ' ' + r.unit + ': wholesale ' + r.wholesale + ', fair cash ' + r.fairCash; });
-    return ['My medicine list (CMS NADAC' + (asOf ? ' as of ' + clean(asOf) : '') + ')'].concat(lines, [
+    return (sample ? ['SAMPLE DATA: these are illustrative numbers, not real prices.'] : []).concat(['My medicine list (' + (sample ? 'sample file' : 'CMS NADAC') + (asOf ? ' as of ' + clean(asOf) : '') + ')'], lines, [
       'Total wholesale ' + view.wholesale + ', total fair cash target ' + view.fairCash + ' (each fill includes the $' + DISPENSING_FEE.toFixed(0) + ' dispensing fee).',
       'Wholesale is what pharmacies pay on average, not a retail price.'
     ]).join('\n');
@@ -816,7 +875,8 @@
     if (!q) return { status: 'none', candidates: [], total: 0 };
     var exact = drugs.filter(function (d) { return clean(d.n).toLowerCase() === q; });
     if (exact.length === 1) return { status: 'one', drug: exact[0], candidates: exact, total: 1 };
-    var found = rankSearch(drugs, q, Infinity).filter(function (d) { return numbersAgree(q, d.n); });   // "warfarin 5" is not WARFARIN 15 MG
+    var qn = q.replace(/(\d)([a-z])/g, '$1 $2');                  // "5mg" and "5 mg" are the same question
+    var found = rankSearch(drugs, qn, Infinity).filter(function (d) { return strengthAgrees(qn, d.n); });   // "warfarin 5" is not WARFARIN 15 MG, "drug 5 mg" is not 5 MCG/10 MG
     if (found.length === 1) return { status: 'one', drug: found[0], candidates: found, total: 1 };
     return { status: found.length ? 'many' : 'none', candidates: found.slice(0, 8), total: found.length };
   }
@@ -1041,7 +1101,7 @@
           var v = listView(list);
           return { action: action, as_of: data.as_of, count: v.count, items: v.rows.map(function (r) { return { medicine: r.name, quantity: r.qty, unit: r.unit, wholesale: r.wholesale, fair_cash: r.fairCash }; }),
             totals: { wholesale: v.wholesale, fair_cash: v.fairCash, note: 'Each medicine includes its own $' + DISPENSING_FEE.toFixed(2) + ' dispensing fee.' },
-            message: (note ? note + '\n' : '') + (v.count ? listText(v, data.as_of) : 'The list is empty.') };
+            message: (note ? note + '\n' : '') + (v.count ? listText(v, data.as_of, data.source) : 'The list is empty.') };
         })
       },
       {
@@ -1112,11 +1172,11 @@
     costPlusTerm: costPlusTerm, DENIALS: DENIALS, DENIAL_EXAMPLES: DENIAL_EXAMPLES, explainDenial: explainDenial,
     scanQuantity: scanQuantity, unitKind: unitKind, SCAN_SCHEMA: SCAN_SCHEMA, SCAN_ITEMS_MAX: SCAN_ITEMS_MAX,
     DENIAL_SCAN_SCHEMA: DENIAL_SCAN_SCHEMA, SAMPLE_REJECTIONS: SAMPLE_REJECTIONS, denialScanPrompt: denialScanPrompt, parseDenialScan: parseDenialScan,
-    GLOSSARY: GLOSSARY, KIND_TERM: KIND_TERM, UNIT_TERM: UNIT_TERM, termHelp: termHelp, TAB_IDS: TAB_IDS, parseMode: parseMode, isModeHash: isModeHash, buildHash: buildHash,
+    MARGIN_PERCENT: MARGIN_PERCENT, FORMULA_SHORT: FORMULA_SHORT, GLOSSARY: GLOSSARY, KIND_TERM: KIND_TERM, UNIT_TERM: UNIT_TERM, termHelp: termHelp, TAB_IDS: TAB_IDS, parseMode: parseMode, isModeHash: isModeHash, buildHash: buildHash,
     LIST_MAX: LIST_MAX, listAdd: listAdd, listRemove: listRemove, listSetQty: listSetQty, listView: listView, listText: listText, SAMPLE_SCAN: SAMPLE_SCAN, scanPrompt: scanPrompt, parseScan: parseScan, matchScan: matchScan, scanWords: scanWords,
     resolveMedicine: resolveMedicine, agentTools: agentTools, agentManifest: agentManifest, AGENT_TOOL_NAMES: AGENT_TOOL_NAMES, FORMULA_TEXT: FORMULA_TEXT,
     reasonKey: reasonKey, handoff: handoff, copyText: copyText,
-    cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fillDoctorName: fillDoctorName, describeAiError: describeAiError, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
+    cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fixedRequest: fixedRequest, fillDoctorName: fillDoctorName, describeAiError: describeAiError, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = RX;

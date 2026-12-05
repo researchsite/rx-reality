@@ -57,7 +57,7 @@ deploy: compare a plain `curl` of the live file with the repo copy, and ask the 
 
 ## Cache version
 
-`index.html` loads `rx.css`, `rx.js` and `rx-app.js` with the same `?v=YYYYMMDD`. Change all three together whenever one of those files changes (a test checks they match, not that you bumped them), so a browser never mixes an old and a new file.
+`index.html` loads **four** files with the same `?v=YYYYMMDD`: `rx.css`, `rx.js`, `rx-webmcp.js` (the bridge to your own agent: an old copy next to a new `rx.js` breaks it) and `rx-app.js`. Change all four together whenever one of them changes. `tests/test_site_pages.py` checks they match, not that you bumped them, so a browser never mixes an old and a new file.
 
 ## Tabs, demo mode and the "i" icons
 

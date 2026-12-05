@@ -226,29 +226,6 @@ def test_the_price_card_of_a_scan_is_not_opened_without_a_quantity() -> None:
     assert "Type the quantity first: the price card uses it." in app
 
 
-def test_lines_the_scan_could_not_read_are_reported_for_both_kinds() -> None:
-    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
-    assert "renderScanItems(parsed.items, r.demo, parsed.skipped)" in app and "renderDenialItems(parsed.items, r.demo, parsed.skipped)" in app
-    assert "could not be read (no ' + what + ')" in app
-
-
-def test_the_agent_is_told_ready_only_after_the_page_drew_the_data() -> None:
-    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
-    ready = _function_body(app, "  function ready(data) {")
-    assert ready.index("render();") < ready.index("resolveReady(data);")
-    assert "rejectReady(); newReady();" in app and app.count("rejectReady(); newReady();") == 2      # a failed load and a failed draw
-
-
-def test_a_sample_run_falls_back_to_its_printed_answer_when_the_model_fails() -> None:
-    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
-    assert "if (sample && !(e && e.name === 'AbortError')) return { demo: true, raw: k.sample };" in app
-
-
-def test_a_clipboard_answer_for_replaced_text_is_ignored() -> None:
-    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
-    assert "if (S.shown[id] !== text) return;" in app
-
-
 def test_bulk_add_reports_added_updated_full_and_needs_attention_separately() -> None:
     app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
     for word in ("added += 1", "updated += 1", "full += 1", "skipped += 1"):
@@ -256,12 +233,89 @@ def test_bulk_add_reports_added_updated_full_and_needs_attention_separately() ->
     assert "adders.push(function () { return 'ask'; });" in app          # a line with no match counts as needing attention
 
 
-def test_the_webmcp_file_never_throws_out_of_call_and_handles_duplicate_registration() -> None:
-    text = (PAGE / "rx-webmcp.js").read_text(encoding="utf-8")
-    assert "return new Promise(function (resolve) { resolve(byName[name].execute(args || {})); });" in text
-    assert "r.catch(function ()" in text
-
-
 def test_the_page_uses_the_shared_dispensing_fee_constant_in_its_own_notes() -> None:
     app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
     assert "RX.DISPENSING_FEE.toFixed(0)" in app and "$6 dispensing" not in app
+
+
+APP = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+HTML = (PAGE / "index.html").read_text(encoding="utf-8")
+
+
+def test_lines_the_scan_could_not_read_and_lines_over_the_limit_are_both_reported() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "renderScanItems(r.parsed.items, r.demo, r.parsed.skipped, r.parsed.overLimit)" in app
+    assert "renderDenialItems(r.parsed.items, r.demo, r.parsed.skipped, r.parsed.overLimit)" in app
+    assert "could not be read (no ' + what + ')" in app and "left out: at most ' + RX.SCAN_ITEMS_MAX + ' are read at a time" in app
+
+
+def test_the_agent_is_told_ready_only_after_the_page_drew_the_data_and_failed_stays_failed_until_a_retry() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    ready = _function_body(app, "  function ready(data) {")
+    assert ready.index("render();") < ready.index("settleReady(true, data);")
+    assert app.count("settleReady(false);") == 2                                    # a failed load and a failed draw
+    assert "if (readyState !== 'pending') newReady();" in _function_body(app, "  function load() {")
+    assert "rejectReady(); newReady();" not in app, "a failure must not immediately make a new pending promise"
+    assert "if (readyState !== 'pending') return;" in app
+
+
+def test_a_sample_always_ends_in_its_printed_answer_unless_it_was_cancelled() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "return sample && !r.demo && !r.parsed.ok ? printed() : r;" in app                       # a model answer with nothing usable
+    assert "if (sample && !(e && e.name === 'AbortError') && scanGen[kind].current(token)) return printed();" in app   # a picture or model failure
+    assert "if (sample && !scanReady) { bitmap.close(); return printed(); }" in app                 # no model at all
+
+
+def test_a_clipboard_answer_for_cleared_or_replaced_text_is_ignored_and_hidden_text_is_never_selected() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "if (epoch !== copyEpoch || S.shown[id] !== text) return;" in app
+    assert "if (!onScreen(node))" in app
+    assert app.count("copyEpoch += 1;") == 2                                                         # Clear and a new selection
+
+
+def test_turning_demo_mode_off_removes_sample_results_and_only_those() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "if (!on) ['rx', 'deny'].forEach(function (k) { if (sampleRun[k]) scanClearKind(k); });" in app
+    assert "sampleRun[kind] = sample;" in app and "sampleRun[kind] = false;" in app
+
+
+def test_a_loaded_price_file_does_not_clear_the_rejection_scan() -> None:
+    ready = _function_body((PAGE / "rx-app.js").read_text(encoding="utf-8"), "  function ready(data) {")
+    assert "scanClearKind('rx');" in ready and "scanClear();" not in ready
+
+
+def test_the_model_reply_is_checked_against_what_the_model_was_asked() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "var ask = { reason: S.reason, qty: RX.cleanQty(S.qty, drug.u), note: RX.clean($('rx-ai-note').value).slice(0, RX.AI_NOTE_MAX) };" in app
+    assert "RX.aiPrompt(ask.reason, drug, ask.qty, ask.note)" in app and "RX.aiReplyOk(reply, drug, ask)" in app
+    assert "$('rx-ai-note').addEventListener('input', aiReset);" in app
+
+
+def test_a_cost_plus_answer_for_another_click_or_medicine_is_discarded() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "var mine = ++cpAttempt, drug = S.drug;" in app and "if (mine !== cpAttempt || drug !== S.drug) return;" in app
+
+
+def test_the_formula_words_on_the_page_are_filled_from_the_constants() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "RX.FORMULA_SHORT" in app and "data-rx-formula" in app
+    assert len(re.findall(r'data-rx-formula="', HTML)) == 2
+
+
+def test_no_colour_is_set_by_a_meta_tag_and_adjacent_help_icons_have_room() -> None:
+    assert "theme-color" not in HTML
+    css = (PAGE / "rx.css").read_text(encoding="utf-8")
+    assert ".rw-rx-info + .rw-rx-info" in css and "margin-left: 1.5rem" in css
+
+
+def test_the_cache_procedure_names_all_four_files_including_the_bridge() -> None:
+    readme = (PAGE.parent / "README.md").read_text(encoding="utf-8")
+    assert "four" in readme and "rx-webmcp.js" in readme.split("Cache version")[1]
+
+
+def test_the_webmcp_file_never_throws_out_of_call_and_reports_real_registration_failures() -> None:
+    text = (PAGE / "rx-webmcp.js").read_text(encoding="utf-8")
+    assert "return new Promise(function (resolve) { resolve(byName[name].execute(args || {})); });" in text
+    assert "dataset.rwNavInit === '1') return;" in text, "when the nav script registered the tools, a second try would only collide with it"
+    assert "r.catch(function (e) { warn(t.name, e); })" in text and "console.warn" in text
+

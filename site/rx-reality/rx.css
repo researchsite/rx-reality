@@ -57,6 +57,8 @@
 .rw-rx-info { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.3rem; height: 1.3rem; padding: 0; margin: 0 0.1rem; border-radius: 50%; border: 1px solid var(--rw-border-strong); background: var(--rw-card); color: var(--rw-link); font-family: var(--rw-font-display); font-size: 0.78rem; font-weight: 700; font-style: italic; line-height: 1; vertical-align: middle; cursor: pointer; }
 .rw-rx-info::after { content: ""; position: absolute; inset: -12px; }
 .rw-rx-info:hover, .rw-rx-info[aria-expanded="true"] { background: var(--rw-orange-light); border-color: var(--rw-orange); }
+/* The tap area of an icon reaches 12px past it. Two icons side by side need 24px between them, or one tap area covers part of the other. */
+.rw-rx-info + .rw-rx-info, .rw-rx-info + .rw-rx-term-chip, .rw-rx-term-chip + .rw-rx-info { margin-left: 1.5rem; }
 .rw-rx-term-chip { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 44px; padding: 0.15rem 0.7rem; margin: 0 0.35rem 0.35rem 0; border-radius: var(--rw-r-full); border: 1px solid var(--rw-border); background: var(--rw-bg-subtle); color: var(--rw-text); font-size: 0.78rem; cursor: pointer; }
 .rw-rx-term-chip:hover { border-color: var(--rw-orange); }
 .rw-rx-term-chip .rw-rx-info-dot { display: inline-flex; align-items: center; justify-content: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 1px solid var(--rw-border-strong); color: var(--rw-link); font-family: var(--rw-font-display); font-size: 0.7rem; font-weight: 700; font-style: italic; }

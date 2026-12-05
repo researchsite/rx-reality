@@ -8,7 +8,6 @@
   <meta name="author" content="RawWeights">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="application-name" content="RxReality">
-  <meta name="theme-color" content="#f26a1b">
   <link rel="canonical" href="https://rawweights.com/rx-reality/">
 
   <meta property="og:type" content="website">
@@ -33,10 +32,10 @@
 
   <!-- Same relative paths as the live site: this folder is copied to the site root as /rx-reality/ -->
   <link rel="stylesheet" href="../includes/brand.css">
-  <link rel="stylesheet" href="./rx.css?v=2026120518">
+  <link rel="stylesheet" href="./rx.css?v=2026120520">
   <!-- The page logic and the tools for the visitor's own agent (WebMCP) load here, before rw-nav.js, which registers window.RW_PAGE_TOOLS once. -->
-  <script src="./rx.js?v=2026120518"></script>
-  <script src="./rx-webmcp.js?v=2026120518"></script>
+  <script src="./rx.js?v=2026120520"></script>
+  <script src="./rx-webmcp.js?v=2026120520"></script>
   <script type="text/javascript" async src="../includes/analytics.js"></script>
   <script type="application/ld+json">
 {
@@ -106,7 +105,7 @@
           "name": "What does \"Reject 75\" or \"prior authorization\" mean?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Reject 75 means prior authorization is required: your plan wants your doctor's approval before it will pay. Nothing is wrong with the prescription. The Insurance said no tab explains common reject codes in plain English and gives you the words to say."
+            "text": "Reject 75 means prior authorization is required: your plan wants your doctor's office to send it a request first, and the plan decides whether to approve it. Nothing is wrong with the prescription. The Insurance said no tab explains common reject codes in plain English and gives you the words to say."
           }
         },
         {
@@ -242,7 +241,7 @@
             <div class="rw-rx-cell is-main">
               <div class="rw-rx-cell-lbl">Fair cash target <button type="button" class="rw-rx-info" data-rx-term="fair-cash">i</button></div>
               <div class="rw-rx-cell-val" id="rx-val-cash"></div>
-              <div class="rw-rx-cell-note">Wholesale + 15% + $6 dispensing margin</div>
+              <div class="rw-rx-cell-note" data-rx-formula="note">Wholesale +15% + $6 dispensing margin</div>
             </div>
           </div>
 
@@ -258,7 +257,7 @@
           <p class="rw-rx-copy-status" id="rx-costplus-note" role="status"></p>
           <p class="rw-rx-tip">Cost Plus Drugs does not let us fill in its search for you. So the button above copies the name to your clipboard first: when their site opens, paste it into their search box (Ctrl+V, or long-press and Paste). The words to search for: <span class="rw-rx-mono" id="rx-costplus-term"></span>
             <button type="button" class="rw-rx-btn rw-rx-btn--small" data-rx-copy="rx-costplus-term">Copy again</button></p>
-          <p class="rw-rx-tip">Costco's pharmacy does not need a membership, and independent pharmacies often quote cash prices close to wholesale. Cost Plus Drugs charges its own cost + 15% + a $5 fee + $5.25 shipping.</p>
+          <p class="rw-rx-tip">Costco's pharmacy does not need a membership, and independent pharmacies often quote cash prices close to wholesale. Cost Plus Drugs sets its own prices and fees, and shipping varies by location, so compare the final total at checkout, not the list price.</p>
 
           <div class="rw-rx-forms" id="rx-forms" hidden>
             <h3 class="rw-rx-forms-title">Other forms of this medicine</h3>
@@ -365,7 +364,7 @@
     <summary>How the prices are worked out, common questions and about this data</summary>
     <div class="rw-rx-kpis">
       <div class="rw-rx-kpi"><div class="rw-rx-kpi-val" id="rx-kpi-count">&ndash;</div><div class="rw-rx-kpi-lbl">Medicines in the file</div></div>
-      <div class="rw-rx-kpi"><div class="rw-rx-kpi-val">+15% + $6</div><div class="rw-rx-kpi-lbl">Fair-cash formula <button type="button" class="rw-rx-info" data-rx-term="fair-cash">i</button></div></div>
+      <div class="rw-rx-kpi"><div class="rw-rx-kpi-val" data-rx-formula="short">+15% + $6</div><div class="rw-rx-kpi-lbl">Fair-cash formula <button type="button" class="rw-rx-info" data-rx-term="fair-cash">i</button></div></div>
       <div class="rw-rx-kpi"><div class="rw-rx-kpi-val">$0</div><div class="rw-rx-kpi-lbl">Accounts, servers, API keys</div></div>
       <div class="rw-rx-kpi"><div class="rw-rx-kpi-val">EA / GM / ML</div><div class="rw-rx-kpi-lbl">Unit-aware maths <button type="button" class="rw-rx-info" data-rx-term="per-unit">i</button></div></div>
     </div>
@@ -380,7 +379,7 @@
         <dt>Is my prescription uploaded anywhere?</dt>
         <dd>No. The page has no server for your data. What you type stays in your browser tab, and a photo of a prescription is read on your own device by Chrome's built-in AI. It is never uploaded or saved.</dd>
         <dt>What does "Reject 75" or "prior authorization" mean?</dt>
-        <dd>Reject 75 means prior authorization is required: your plan wants your doctor's approval before it will pay. Nothing is wrong with the prescription. The Insurance said no tab explains common reject codes in plain English and gives you the words to say.</dd>
+        <dd>Reject 75 means prior authorization is required: your plan wants your doctor's office to send it a request first, and the plan decides whether to approve it. Nothing is wrong with the prescription. The Insurance said no tab explains common reject codes in plain English and gives you the words to say.</dd>
         <dt>Which browsers can scan a prescription?</dt>
         <dd>Scanning needs Chrome with its built-in AI model. In any other browser you can still search a medicine, price a quantity, explain an insurance message and build a list by typing.</dd>
       </dl>
@@ -395,6 +394,6 @@
 <div id="rw-footer" data-linkedin="" data-related='[]'></div>
 <script src="../includes/rw-footer.js?v=20261107"></script>
 
-<script src="./rx-app.js?v=2026120518"></script>
+<script src="./rx-app.js?v=2026120520"></script>
 </body>
 </html>

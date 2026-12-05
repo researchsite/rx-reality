@@ -27,10 +27,18 @@
     shown: {}                         // what is on screen per text box: Copy reads THIS, not a second copy (rule 9)
   };
   // Tools for the visitor's own agent wait for the price file here (rx-webmcp.js declares them; RX.agentTools runs them).
-  var resolveReady = null, rejectReady = null, dataReady = null;
+  var resolveReady = null, rejectReady = null, dataReady = null, readyState = 'pending';
   function newReady() {
+    readyState = 'pending';
     dataReady = new Promise(function (resolve, reject) { resolveReady = resolve; rejectReady = reject; });
-    dataReady.catch(function () {});               // an unhandled rejection is not an error: the next load makes a new promise
+    dataReady.catch(function () {});               // a rejection nobody waits for is not an error
+  }
+  // pending -> ready (after a successful draw) or failed (a failed load or a failed draw). A failed state is kept: a tool that asks AFTER the failure
+  // gets the failure at once. Only a retry (load) starts a new pending state, and then callers wait for that request.
+  function settleReady(ok, data) {
+    if (readyState !== 'pending') return;
+    readyState = ok ? 'ready' : 'failed';
+    if (ok) resolveReady(data); else rejectReady(new Error('The price file is not loaded.'));
   }
   newReady();
   var loadGen = RX.generation();      // a newer load or Clear makes an older answer stale (rule 8)
@@ -41,6 +49,9 @@
   var aiCtl = null;
   var scanGen = { rx: RX.generation(), deny: RX.generation() };   // a newer scan of the same kind, another file or Clear makes an older read stale (rule 8)
   var scanCtl = { rx: null, deny: null };
+  var sampleRun = { rx: false, deny: false };   // which result on screen came from a sample button: only those are removed when demo mode turns off
+  var cpAttempt = 0;                          // the newest "open Cost Plus" click: an older answer must not write over a newer one
+  var copyEpoch = 0;                          // bumped when the text a Copy button was about to copy is cleared or replaced
   var denyNotes = [];                 // "pick a medicine first" notes of the insurance cards, cleared once a medicine is picked
   var scanReady = false;              // the on-device model can read pictures
   var SCAN_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'image' }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
@@ -108,6 +119,7 @@
   function applyDemo(on) {
     S.demo = on;
     all('[data-rx-demo]').forEach(function (n) { n.hidden = !on; });
+    if (!on) ['rx', 'deny'].forEach(function (k) { if (sampleRun[k]) scanClearKind(k); });
   }
 
   function showTab(id, fromUser) {
@@ -145,6 +157,7 @@
   // ---------------------------------------------------------------------------------------------------------------
   // Loading
   function load() {
+    if (readyState !== 'pending') newReady();     // a retry: tools that ask now wait for THIS request
     if (loadCtl) loadCtl.abort();
     var ctl = loadCtl = new AbortController();
     var token = loadGen.next();
@@ -154,14 +167,14 @@
       if (!loadGen.current(token)) return;
       try { ready(data); } catch (e) {
         S.data = null;
-        rejectReady(); newReady();
+        settleReady(false);
         $('rx-layout').hidden = true;
         RX.state($('rx-state'), 'The page hit a problem', 'The price file loaded, but the page could not draw it. Reloading usually fixes this.', { label: 'Try again', run: load });
       }
     }, function (e) {
       if (!loadGen.current(token) || (e && e.name === 'AbortError')) return;
       S.data = null;
-      rejectReady(); newReady();
+      settleReady(false);
       $('rx-asof').textContent = 'Price file not available';
       var m = RX.describeLoadError(e, navigator.onLine);
       RX.state($('rx-state'), m.title, m.text, { label: 'Try again', run: load });
@@ -170,7 +183,7 @@
 
   function ready(data) {
     aiReset();                                    // an old model call must not draw over the new file
-    scanClear();                                  // and neither may an old scan, whose pick buttons hold rows of the old file
+    scanClearKind('rx');                          // and neither may an old prescription scan, whose pick buttons hold rows of the old file (a rejection scan does not use the file)
     S.list = [];                                  // list rows hold rows of the old file too
     renderList();
     S.data = data;
@@ -186,7 +199,7 @@
     $('rx-layout').hidden = false;
     onReady();
     render();
-    resolveReady(data);                           // only now: a tool that waited gets the data the page actually drew
+    settleReady(true, data);                      // only now: a tool that waited gets the data the page actually drew
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -265,7 +278,9 @@
   // ---------------------------------------------------------------------------------------------------------------
   // The price card
   function select(d) {
-    if (d === S.drug) { focusDetail(); return; }   // nothing changed: keep the quantity, the scripts and any reworded message
+    if (d === S.drug) { focusDetail(); return; }
+    copyEpoch += 1;                                 // another medicine: an older Copy answer is about the old text
+    cpAttempt += 1;   // nothing changed: keep the quantity, the scripts and any reworded message
     var from = S.drug ? S.drug.u : null;
     S.qty = from == null ? RX.unitInfo(d.u).defaultQty : RX.qtyForUnit(S.qty, from, d.u);
     S.drug = d;
@@ -415,19 +430,27 @@
     $('rx-list-note').textContent = '';
   }
 
+  // Is the element visible to the person: none of its ancestors (the element itself is allowed to be a hidden <pre>) is hidden.
+  function onScreen(node) {
+    for (var n = node.parentElement; n && n !== document.body; n = n.parentElement) if (n.hidden) return false;
+    return true;
+  }
+
   function copyFrom(btn) {
     var id = btn.getAttribute('data-rx-copy');
     var text = S.shown[id];
     var status = id === 'rx-list-text' ? $('rx-list-note') : $('rx-copy-status');
     if (!btn.hasAttribute('data-rx-label')) btn.setAttribute('data-rx-label', btn.textContent);
+    var epoch = copyEpoch;
     RX.copyText(text, navigator.clipboard).then(function (ok) {
-      if (S.shown[id] !== text) return;           // another medicine, reason or message is on screen now: this answer is about the old text
+      if (epoch !== copyEpoch || S.shown[id] !== text) return;           // another medicine, reason or message is on screen now: this answer is about the old text
       if (ok) {
         btn.textContent = 'Copied';
         status.textContent = 'Copied to the clipboard.';
         return;
       }
       var node = $(id);
+      if (!onScreen(node)) { status.textContent = 'That text is no longer on screen. Press Copy again once it is.'; return; }   // never select text nobody can see
       node.hidden = false;                          // clipboard blocked: show the text, select it, so Ctrl+C / long-press works
       var range = document.createRange();
       range.selectNodeContents(node);
@@ -486,7 +509,8 @@
     var token = aiGen.next();
     var ctl = aiCtl = new AbortController();
     var drug = S.drug;
-    var prompt = RX.aiPrompt(S.reason, drug, S.qty, $('rx-ai-note').value);
+    var ask = { reason: S.reason, qty: RX.cleanQty(S.qty, drug.u), note: RX.clean($('rx-ai-note').value).slice(0, RX.AI_NOTE_MAX) };   // a snapshot: the note may change while the model works
+    var prompt = RX.aiPrompt(ask.reason, drug, ask.qty, ask.note);
     $('rx-ai-btn').disabled = true;
     aiSay('Working on this computer. The first use may download the model.');
     window.LanguageModel.create({ expectedInputs: AI_OPTS.expectedInputs, expectedOutputs: AI_OPTS.expectedOutputs, signal: ctl.signal }).then(function (session) {
@@ -496,7 +520,7 @@
       );
     }).then(function (reply) {
       if (!aiGen.current(token)) return;
-      var r = RX.aiReplyOk(reply, drug);
+      var r = RX.aiReplyOk(reply, drug, ask);
       $('rx-ai-btn').disabled = false;
       if (!r.ok) { aiSay(r.why + ' The standard message above is unchanged.'); return; }
       S.aiRaw = r.text;
@@ -590,7 +614,7 @@
     });
     if (listTotals) { listTotals.whole.textContent = v.wholesale; listTotals.fair.textContent = v.fairCash; }
     $('rx-list-count').textContent = String(v.count);
-    show('rx-list-text', RX.listText(v, S.data ? S.data.as_of : ''));
+    show('rx-list-text', RX.listText(v, S.data ? S.data.as_of : '', S.data ? S.data.source : ''));
     resetCopyButtons();
   }
 
@@ -599,7 +623,9 @@
     var note = $('rx-costplus-note');
     if (!term) return;
     note.textContent = 'Opening Cost Plus. Paste "' + term + '" into their search box.';
+    var mine = ++cpAttempt, drug = S.drug;
     RX.copyText(term, navigator.clipboard).then(function (ok) {
+      if (mine !== cpAttempt || drug !== S.drug) return;       // a newer click, or another medicine, owns this note now
       note.textContent = ok ? 'Copied "' + term + '". On the Cost Plus page, paste it into their search box (Ctrl+V, or long-press and Paste).'
         : 'We could not copy automatically. Use "Copy again" below, then paste it into the Cost Plus search box.';
     });
@@ -660,11 +686,14 @@
   }
 
   // One group per rejected medicine found on a notice: the medicine, what the notice said, and the explanation of it.
-  function skippedNote(n, what) {
-    return n ? el('div', { className: 'rw-rx-callout' }, n + (n === 1 ? ' line' : ' lines') + ' in the photo could not be read (no ' + what + '). Check the photo against what is listed here.') : document.createTextNode('');
+  function skippedNote(unreadable, over, what) {
+    var parts = [];
+    if (unreadable) parts.push(unreadable + (unreadable === 1 ? ' line' : ' lines') + ' in the photo could not be read (no ' + what + ')');
+    if (over) parts.push(over + (over === 1 ? ' more line was' : ' more lines were') + ' left out: at most ' + RX.SCAN_ITEMS_MAX + ' are read at a time');
+    return parts.length ? el('div', { className: 'rw-rx-callout' }, parts.join('. ') + '. Check the photo against what is listed here.') : document.createTextNode('');
   }
 
-  function renderDenialItems(items, demo, skipped) {
+  function renderDenialItems(items, demo, skipped, over) {
     var out = $('rx-deny-scan-out');
     out.textContent = '';
     dropStalePop();
@@ -672,7 +701,7 @@
     out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '),
       items.length + (items.length === 1 ? ' rejected medicine.' : ' rejected medicines.')]));
     if (demo) out.appendChild(el('p', { className: 'rw-rx-muted' }, 'This is the answer printed on the sample, not read by AI (the on-device model is not available or did not run).'));
-    out.appendChild(skippedNote(skipped, 'message'));
+    out.appendChild(skippedNote(skipped, over, 'message'));
     items.forEach(function (it, i) {
       var group = el('div', { className: 'rw-rx-item' }, [
         el('h3', {}, (i + 1) + '. ' + (it.medicine || 'Rejected claim')),
@@ -759,7 +788,7 @@
     scanCtl[kind] = null;
   }
 
-  function scanClearKind(kind) { scanCancel(kind); $(KINDS[kind].out).textContent = ''; }
+  function scanClearKind(kind) { scanCancel(kind); sampleRun[kind] = false; $(KINDS[kind].out).textContent = ''; }
 
   function scanClear() { scanClearKind('rx'); scanClearKind('deny'); }
 
@@ -771,18 +800,21 @@
     var token = scanGen[kind].next();
     var ctl = scanCtl[kind] = new AbortController();
     var sample = source === 'sample';
+    sampleRun[kind] = sample;
+    var printed = function () { return { demo: true, parsed: k.parse(k.sample) }; };     // the answer printed on the built-in sample picture
     say(kind, sample && !scanReady ? 'Loading the sample.' : 'Reading the ' + k.what + ' on this device. The first use may download the model.');
     (sample ? sampleBitmap(k.samplePath()) : fileBitmap(source)).then(function (bitmap) {
-      if (sample && !scanReady) { bitmap.close(); return { demo: true, raw: k.sample }; }
-      return readWithModel(kind, bitmap, ctl).then(function (raw) { return { demo: false, raw: raw }; }, function (e) {
-        if (sample && !(e && e.name === 'AbortError')) return { demo: true, raw: k.sample };   // the sample must always work: show its printed answer
-        throw e;
-      });
+      if (sample && !scanReady) { bitmap.close(); return printed(); }
+      return readWithModel(kind, bitmap, ctl).then(function (raw) { return { demo: false, parsed: k.parse(raw) }; });
+    }).then(function (r) {
+      return sample && !r.demo && !r.parsed.ok ? printed() : r;                           // the model answered with nothing usable: the sample still works
+    }).catch(function (e) {
+      if (sample && !(e && e.name === 'AbortError') && scanGen[kind].current(token)) return printed();   // the picture or the model failed: so does not the sample
+      throw e;
     }).then(function (r) {
       if (!scanGen[kind].current(token)) return;
-      var parsed = k.parse(r.raw);
-      if (!parsed.ok) { say(kind, parsed.why + ' Try a clearer, straight-on photo, or type it instead.'); return; }
-      if (kind === 'rx') renderScanItems(parsed.items, r.demo, parsed.skipped); else renderDenialItems(parsed.items, r.demo, parsed.skipped);
+      if (!r.parsed.ok) { say(kind, r.parsed.why + ' Try a clearer, straight-on photo, or type it instead.'); return; }
+      if (kind === 'rx') renderScanItems(r.parsed.items, r.demo, r.parsed.skipped, r.parsed.overLimit); else renderDenialItems(r.parsed.items, r.demo, r.parsed.skipped, r.parsed.overLimit);
     }).catch(function (e) {
       if (!scanGen[kind].current(token) || (e && e.name === 'AbortError')) return;
       var why = e && e.name === 'ScanFileError' ? e.message : e && e.name === 'NotAllowedError' ? 'Chrome needs a fresh click to start the model. Press the scan button again.' : RX.describeAiError(e);
@@ -791,14 +823,14 @@
   }
 
   // One card per medicine on the prescription: what was read, a list of matching medicines to choose from, and what to do with it.
-  function renderScanItems(items, demo, skipped) {
+  function renderScanItems(items, demo, skipped, over) {
     var out = $('rx-scan-out');
     out.textContent = '';
     dropStalePop();
     out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '),
       items.length + (items.length === 1 ? ' medicine.' : ' medicines.')]));
     if (demo) out.appendChild(el('p', { className: 'rw-rx-muted' }, 'This is the answer printed on the sample, not read by AI (the on-device model is not available or did not run). In Chrome with built-in AI, the model reads the picture.'));
-    out.appendChild(skippedNote(skipped, 'medicine name'));
+    out.appendChild(skippedNote(skipped, over, 'medicine name'));
     var addAllNote = el('p', { className: 'rw-rx-copy-status' }, '');
     var adders = [];
     items.forEach(function (scan, i) { out.appendChild(scanItemCard(scan, i, adders, addAllNote)); });
@@ -924,6 +956,9 @@
   // ---------------------------------------------------------------------------------------------------------------
   // Controls
   function clearAll() {
+    copyEpoch += 1;                                 // a Copy still waiting for the clipboard is about text that is going away
+    ['rx-script-pharm', 'rx-script-doc', 'rx-ai-text', 'rx-costplus-term'].forEach(function (id) { delete S.shown[id]; });
+    $('rx-copy-status').textContent = '';
     $('rx-search').value = '';
     $('rx-doc-name').value = '';
     $('rx-ai-note').value = '';
@@ -946,6 +981,7 @@
 
   $('rx-doc-name').addEventListener('input', function () { if (S.drug) { renderHandoff(); if (S.aiRaw) showAi(); } });
   $('rx-ai-btn').addEventListener('click', runAi);
+  $('rx-ai-note').addEventListener('input', aiReset);        // the reworded text may mention the old note: drop it, keep the standard message
   $('rx-ai-reset').addEventListener('click', function () { aiReset(); $('rx-ai-btn').focus(); });
   all('[data-rx-copy]').forEach(function (b) {
     b.addEventListener('click', function () { copyFrom(b); });
@@ -999,6 +1035,9 @@
     }
   };
 
+  all('[data-rx-formula]').forEach(function (n) {      // the words of the formula are printed from the constants the prices use
+    n.textContent = n.getAttribute('data-rx-formula') === 'short' ? RX.FORMULA_SHORT : 'Wholesale ' + RX.FORMULA_SHORT + ' dispensing margin';
+  });
   applyAddress();
   renderList();
   load();

@@ -25,16 +25,23 @@
     }
   };
 
-  // 3. If the browser's modelContext appears without the nav script having registered us (older nav, or a page without it), register ourselves.
-  //    A tool that is already registered throws; that is expected and ignored.
+  // 3. If the site's nav script did NOT register the tools (a page without it, or an older nav), register them here. When the nav script ran it already
+  //    registered window.RW_PAGE_TOOLS, so registering again would only collide with itself: a duplicate and a real failure (an invalid name or
+  //    schema) are both rejected with InvalidStateError and cannot be told apart. So no second attempt is made, and every rejection of THIS
+  //    attempt is a real one and is reported.
+  function warn(name, e) {
+    if (window.console && console.warn) console.warn('RxReality: the tool ' + name + ' could not be registered (' + (e && e.name) + ': ' + (e && e.message) + ')');
+  }
   function registerMissing() {
     var mc = document.modelContext || (navigator && navigator.modelContext);
     if (!mc || typeof mc.registerTool !== 'function') return;
+    var nav = document.getElementById('rw-nav');
+    if (nav && nav.dataset && nav.dataset.rwNavInit === '1') return;       // the nav script ran and registered the page tools itself
     tools.forEach(function (t) {
       try {
         var r = mc.registerTool(t);
-        if (r && typeof r.catch === 'function') r.catch(function () { /* already registered: registerTool rejects instead of throwing */ });
-      } catch (e) { /* already registered */ }
+        if (r && typeof r.catch === 'function') r.catch(function (e) { warn(t.name, e); });
+      } catch (e) { warn(t.name, e); }
     });
   }
   window.addEventListener('load', registerMissing);
