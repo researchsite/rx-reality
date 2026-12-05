@@ -1,0 +1,53 @@
+name: refresh-nadac
+
+# Weekly: download the latest CMS NADAC file, build data/drugs.json, and open a pull request with the new file.
+# It never pushes to main and never writes to the website repository: a person merges the PR, then runs
+# scripts/publish-to-site.ps1 (see README, "Weekly refresh"). The build step fails loudly (AGENTS.md rule 4):
+# a broken CMS download makes this job fail and leaves data/drugs.json untouched.
+#
+# DISABLED UNTIL the build command exists (issue "ETL: build_nadac"). Remove the `if: false` line then.
+
+on:
+  schedule:
+    - cron: "0 14 * * 4"   # Thursdays 14:00 UTC (CMS publishes weekly)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    if: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        run: python -m pip install uv==0.11.14
+
+      - name: Install dependencies from the lock file
+        run: uv sync --locked
+
+      - name: Tests first (the build must not run on broken code)
+        run: uv run pytest -q
+
+      - name: Build data/drugs.json
+        run: uv run rxreality build-nadac --out data/drugs.json
+
+      - name: Open a pull request when the file changed
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: data/nadac-refresh
+          commit-message: "data: refresh CMS NADAC index"
+          title: "data: refresh CMS NADAC index"
+          body: |
+            Weekly refresh of `data/drugs.json` from the latest CMS NADAC snapshot.
+            Review: the `as_of` date moved forward, the drug count is close to last week's, no test failed.
+            After merging, publish by hand: `powershell -File scripts/publish-to-site.ps1` (dry run), then `-Apply`.
+          add-paths: data/drugs.json

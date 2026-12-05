@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RxReality: what a prescription costs the pharmacy | RawWeights</title>
+  <meta name="description" content="Blocked at the pharmacy counter? See the weekly CMS NADAC wholesale price, a transparent fair-cash target, other forms of the same drug, and what to say to the pharmacist and your doctor. Free, private, no login.">
+  <meta name="author" content="RawWeights">
+  <link rel="canonical" href="https://rawweights.com/rx-reality/">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://rawweights.com/rx-reality/">
+  <meta property="og:title" content="RxReality: what a prescription costs the pharmacy | RawWeights">
+  <meta property="og:description" content="The weekly CMS NADAC wholesale price, a fair-cash target and counter scripts for a blocked prescription.">
+  <meta property="og:site_name" content="RawWeights">
+  <meta name="twitter:card" content="summary_large_image">
+  <!-- og:image / twitter:image: add with the share-image ticket (see README, build order) -->
+
+  <!-- Theme: must be first, prevents a dark/light flash. Same script as the other pages. -->
+  <script>(function(){var t=localStorage.getItem('rw-theme')||(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);})();</script>
+
+  <!-- Same relative paths as the live site: this folder is copied to the site root as /rx-reality/ -->
+  <link rel="stylesheet" href="../includes/brand.css">
+  <link rel="stylesheet" href="./rx.css">
+  <script type="text/javascript" async src="../includes/analytics.js"></script>
+</head>
+<body>
+
+<div id="rw-nav"></div>
+<script src="../includes/rw-nav.js?v=20261203"></script>
+
+<div id="content" class="rw-rx-wrap">  <!-- a div, not <main>: the page owns this area; nav and footer are the site's (S2) -->
+
+  <header class="rw-rx-hero">
+    <p class="rw-rx-eyebrow">
+      <span class="rw-rx-badge">RxReality</span>
+      <span class="rw-rx-badge rw-rx-badge--green">Plain arithmetic, no AI pricing</span>
+      <span class="rw-rx-badge rw-rx-badge--sample" id="rx-sample-badge" hidden>Sample data, not real prices</span>
+      <span class="rw-rx-asof" id="rx-asof">Loading the price file&hellip;</span>
+    </p>
+    <h1>Blocked at the pharmacy counter? Check the real cost first.</h1>
+    <p class="rw-rx-lead">
+      Look up a medicine and see what pharmacies pay for it (weekly <strong>CMS NADAC</strong> data), a transparent
+      fair-cash target (<span class="rw-rx-mono">wholesale + 15% + $6</span>), other forms of the same drug, and exactly what to say
+      to the pharmacist and your doctor when insurance blocks the fill. Nothing you type leaves this page.
+    </p>
+
+    <div class="rw-rx-search">
+      <input type="search" id="rx-search" class="rw-rx-input" data-clarity-mask="True" autocomplete="off" spellcheck="false"
+             placeholder="Search a medicine, e.g. atorvastatin, eliquis, acyclovir ointment" aria-label="Search a medicine">
+      <button type="button" id="rx-clear" class="rw-rx-btn">Clear</button>
+    </div>
+
+    <div class="rw-rx-chips" role="group" aria-label="Quick tries">
+      <span class="rw-rx-chips-label">Quick tries:</span>
+      <button type="button" class="rw-rx-chip" data-rx-q="atorvastatin 20">Cheap generic tablet</button>
+      <button type="button" class="rw-rx-chip" data-rx-q="acyclovir 5%">Ointment vs cream</button>
+      <button type="button" class="rw-rx-chip" data-rx-q="eliquis">Brand vs generic</button>
+      <button type="button" class="rw-rx-chip" data-rx-q="ozempic">High-cost brand</button>
+    </div>
+
+    <div class="rw-rx-kpis">
+      <div class="rw-rx-kpi"><div class="rw-rx-kpi-val" id="rx-kpi-count">&ndash;</div><div class="rw-rx-kpi-lbl">Medicines in the file</div></div>
+      <div class="rw-rx-kpi"><div class="rw-rx-kpi-val">+15% + $6</div><div class="rw-rx-kpi-lbl">Fair-cash formula</div></div>
+      <div class="rw-rx-kpi"><div class="rw-rx-kpi-val">$0</div><div class="rw-rx-kpi-lbl">Accounts, servers, API keys</div></div>
+      <div class="rw-rx-kpi"><div class="rw-rx-kpi-val">EA / GM / ML</div><div class="rw-rx-kpi-lbl">Unit-aware fill maths</div></div>
+    </div>
+  </header>
+
+  <div id="rx-state" class="rw-rx-state" role="status" hidden></div>
+  <noscript><div class="rw-rx-state"><strong>JavaScript is needed.</strong><span>The price lookup runs in your browser, so nothing you type is sent anywhere.</span></div></noscript>
+
+  <div class="rw-rx-layout" id="rx-layout" hidden>
+    <aside class="rw-rx-aside" aria-label="Filters">
+      <div class="rw-rx-aside-top">
+        <span class="rw-rx-aside-title">Filters</span>
+        <button type="button" id="rx-reset" class="rw-rx-link-btn">Reset</button>
+      </div>
+      <div class="rw-rx-group" role="group" aria-label="Classification">
+        <span class="rw-rx-group-lbl">Classification</span>
+        <button type="button" class="rw-rx-filter is-active" data-rx-type="all"><span>All</span><span class="rw-rx-count" data-rx-count="all">0</span></button>
+        <button type="button" class="rw-rx-filter" data-rx-type="G"><span>Generic (G)</span><span class="rw-rx-count" data-rx-count="G">0</span></button>
+        <button type="button" class="rw-rx-filter" data-rx-type="B"><span>Brand (B)</span><span class="rw-rx-count" data-rx-count="B">0</span></button>
+      </div>
+      <div class="rw-rx-group" role="group" aria-label="Pricing unit">
+        <span class="rw-rx-group-lbl">Pricing unit</span>
+        <button type="button" class="rw-rx-filter is-active" data-rx-unit="all"><span>All units</span><span class="rw-rx-count" data-rx-ucount="all">0</span></button>
+        <button type="button" class="rw-rx-filter" data-rx-unit="EA"><span>Each: tablet, capsule (EA)</span><span class="rw-rx-count" data-rx-ucount="EA">0</span></button>
+        <button type="button" class="rw-rx-filter" data-rx-unit="GM"><span>Gram: ointment, cream (GM)</span><span class="rw-rx-count" data-rx-ucount="GM">0</span></button>
+        <button type="button" class="rw-rx-filter" data-rx-unit="ML"><span>Millilitre: liquid, pen (ML)</span><span class="rw-rx-count" data-rx-ucount="ML">0</span></button>
+      </div>
+      <div class="rw-rx-ai-note">
+        <span class="rw-rx-ai-tag" id="rx-ai-status">On-device AI: not checked</span>
+        <div>Prices are plain arithmetic and never use AI. Chrome's built-in model, if you turn it on, may only reword the doctor message, on this computer.</div>
+      </div>
+    </aside>
+
+    <div class="rw-rx-stage">
+      <div class="rw-rx-meta"><span id="rx-summary"></span><span>Select a medicine to price a fill</span></div>
+
+      <div class="rw-rx-grid" id="rx-results" data-clarity-mask="True"></div>
+
+      <section class="rw-rx-detail" id="rx-detail" aria-live="polite" data-clarity-mask="True" hidden>
+        <div class="rw-rx-detail-head">
+          <div>
+            <h2 class="rw-rx-detail-title" id="rx-sel-name"></h2>
+            <div class="rw-rx-detail-meta" id="rx-sel-meta"></div>
+          </div>
+          <span class="rw-rx-kind" id="rx-sel-kind"></span>
+        </div>
+
+        <div class="rw-rx-qty" id="rx-qty" role="group" aria-label="Quantity"></div>
+
+        <div class="rw-rx-calc">
+          <div class="rw-rx-cell">
+            <div class="rw-rx-cell-lbl">Pharmacy wholesale (CMS NADAC)</div>
+            <div class="rw-rx-cell-val" id="rx-val-wholesale"></div>
+            <div class="rw-rx-cell-note" id="rx-note-wholesale"></div>
+          </div>
+          <div class="rw-rx-cell is-main">
+            <div class="rw-rx-cell-lbl">Fair cash target</div>
+            <div class="rw-rx-cell-val" id="rx-val-cash"></div>
+            <div class="rw-rx-cell-note">Wholesale + 15% + $6 dispensing margin</div>
+          </div>
+        </div>
+
+        <div class="rw-rx-callout" id="rx-callout"></div>
+        <div class="rw-rx-callout rw-rx-callout--saving" id="rx-saving" hidden></div>
+
+        <div class="rw-rx-actions">
+          <a id="rx-link-goodrx" class="rw-rx-btn rw-rx-btn--primary" target="_blank" rel="noopener noreferrer">GoodRx local coupons &#8599;</a>
+          <a id="rx-link-costplus" class="rw-rx-btn" target="_blank" rel="noopener noreferrer">Cost Plus Drugs &#8599;</a>
+        </div>
+        <p class="rw-rx-tip">Costco's pharmacy does not need a membership, and independent pharmacies often quote cash prices close to wholesale. Cost Plus Drugs charges its own cost + 15% + a $5 fee + $5.25 shipping.</p>
+
+        <div class="rw-rx-forms" id="rx-forms" hidden>
+          <h3 class="rw-rx-forms-title">Other forms of this medicine</h3>
+          <ul class="rw-rx-forms-list" id="rx-forms-list"></ul>
+        </div>
+
+        <div class="rw-rx-scripts">
+          <h3 class="rw-rx-scripts-title">Insurance blocked it?</h3>
+          <div class="rw-rx-tabs" id="rx-tabs" role="group" aria-label="Why was the fill blocked?"></div>
+
+          <div class="rw-rx-box">
+            <div class="rw-rx-box-lbl">Say to the pharmacist</div>
+            <div class="rw-rx-box-txt" id="rx-script-pharm"></div>
+            <div class="rw-rx-box-row"><button type="button" class="rw-rx-btn rw-rx-btn--small" data-rx-copy="rx-script-pharm">Copy</button></div>
+          </div>
+
+          <div class="rw-rx-box">
+            <div class="rw-rx-box-lbl">Send to your doctor (patient portal message)</div>
+            <label class="rw-rx-note-field">Doctor's name (optional, stays in this tab)
+              <input type="text" id="rx-doc-name" class="rw-rx-input" data-clarity-mask="True" maxlength="60" autocomplete="off">
+            </label>
+            <div class="rw-rx-box-txt" id="rx-script-doc"></div>
+            <div class="rw-rx-box-row">
+              <button type="button" class="rw-rx-btn rw-rx-btn--small" data-rx-copy="rx-script-doc">Copy message</button>
+              <button type="button" class="rw-rx-btn rw-rx-btn--small" id="rx-ai-btn" hidden>Reword with on-device Chrome AI (free, private)</button>
+            </div>
+          </div>
+        </div>
+
+        <p class="rw-rx-foot">NADAC is the national average price pharmacies pay for a drug, not a guaranteed retail price. This page gives pricing information only, not medical, insurance or legal advice.</p>
+      </section>
+    </div>
+  </div>
+
+  <p class="rw-rx-foot" id="rx-footer-note">Data: CMS National Average Drug Acquisition Cost (NADAC), public. Prices are as of the date shown above. We store nothing about you: what you type stays in this tab, and analytics counts page views and clicks but never records the masked parts.</p>
+</div>
+
+<div id="rw-footer" data-linkedin="" data-related='[]'></div>
+<script src="../includes/rw-footer.js?v=20261107"></script>
+
+<script src="./rx.js"></script>
+<script>
+(function () {
+  'use strict';
+  /* SCAFFOLD ONLY. This loads and validates the data file and shows its date and count, to prove the paths, nav,
+     footer, theme and data file work. The search, price card, scripts and AI button are built by the issues in the
+     README ("Build order"); replace this block as you go. Every string from the file goes in with textContent (rule 5). */
+  var RX = window.RX;
+  function $(id) { return document.getElementById(id); }
+  var current = null;                       // the AbortController of the newest load; an older one cannot draw (rule 8)
+
+  function start() {
+    if (current) current.abort();
+    var mine = current = new AbortController();
+    RX.state($('rx-state'), 'Loading prices', 'Reading the weekly CMS NADAC file.');
+    RX.loadDrugs(mine.signal).then(function (data) {
+      if (mine !== current) return;
+      $('rx-asof').textContent = 'CMS NADAC as of ' + RX.clean(data.as_of);
+      $('rx-kpi-count').textContent = data.count.toLocaleString('en-US');
+      $('rx-sample-badge').hidden = !/^SAMPLE/.test(data.source);
+      RX.state($('rx-state'), 'Data loaded', data.count + ' medicines, as of ' + RX.clean(data.as_of) + '. The search and the price card are not built yet.');
+    }).catch(function (e) {
+      if (mine !== current || (e && e.name === 'AbortError')) return;
+      $('rx-asof').textContent = 'Price file not available';
+      RX.state($('rx-state'), 'The price file could not be loaded', RX.clean(e && e.message) + '. Check your connection and try again.', { label: 'Try again', run: start });
+    });
+  }
+  start();
+})();
+</script>
+</body>
+</html>

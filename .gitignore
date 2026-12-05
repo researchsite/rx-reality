@@ -1,0 +1,29 @@
+# Private planning, brief, evidence (never commit)
+_private/
+CLAUDE.local.md
+
+# Secrets
+.env
+.env.*
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+
+# Raw CMS downloads (large, re-downloadable)
+data/cache/
+
+# Site dev copies (synced from the live site project; see site/README.md)
+site/includes/
+site/fonts/
+site/favicon.svg
+site/site.webmanifest
+site/images/
+site/rx-reality/data/

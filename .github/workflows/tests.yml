@@ -1,0 +1,54 @@
+name: tests
+
+# The same checks AGENTS.md asks for before every PR ("Verify"), run on a clean Linux machine.
+# A green run means these tests passed there. It does not mean the review gate, the real-data
+# run or the acceptance criteria are met: those stay with the PR review and a person.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install uv
+        run: python -m pip install uv==0.11.14
+
+      - name: Install dependencies from the lock file
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Types
+        run: uv run mypy
+
+      - name: Python tests
+        run: uv run pytest -q
+        env:
+          # Typer prints coloured, boxed --help when GITHUB_ACTIONS is set; tests that read help text must not depend on it.
+          NO_COLOR: "1"
+
+      # pytest also runs this when node is installed; a separate step names the failing part in the log.
+      - name: Site JavaScript tests
+        run: node --test site/tests/rx.test.js

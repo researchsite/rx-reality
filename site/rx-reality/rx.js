@@ -1,0 +1,207 @@
+/* RxReality shared code. Plain script, no build. Exposes window.RX (and module.exports for the Node tests).
+   Everything that comes from drugs.json or from a person is untrusted text: it is only ever written
+   with textContent / createTextNode, never innerHTML (AGENTS.md rule 5). Prices are arithmetic on the NADAC
+   per-unit price and the constants below, nothing else (rule 1). */
+(function (root) {
+  'use strict';
+
+  // WHERE FILES LIVE. The only place the page learns the location of its data.
+  // Dev and live are the same layout (the folder is copied as a whole), so the value does not change.
+  var PATHS = { data: './data/' };
+
+  // The one formula (AGENTS.md rules 1 and 10): fair cash = wholesale x 1.15 + a flat dispensing fee.
+  var MARGIN_MULTIPLIER = 1.15;
+  var DISPENSING_FEE = 6.0;
+  var MIN_DRUGS = 1; // the page accepts any non-empty file; the ETL's fail-loud guard (>= 1,000) protects the real one
+  var MAX_QTY = 9999;
+  var SEARCH_LIMIT = 25;
+  var SIBLING_LIMIT = 8;
+
+  // Pricing units of the CMS file. `unit` is the label shown to people.
+  var UNIT_PRESETS = {
+    EA: { label: 'tablets / capsules / units', presets: [30, 60, 90], defaultQty: 30 },
+    GM: { label: 'grams', presets: [5, 15, 30], defaultQty: 15 },
+    ML: { label: 'mL', presets: [10, 30, 100], defaultQty: 30 }
+  };
+  var TYPE_LABELS = { G: 'Generic (G)', B: 'Brand (B)', 'B-ANDA': 'Brand-name generic (B-ANDA)' };
+
+  // The four reasons a fill is blocked (PRD FR-3.3), each with a script for the pharmacist and a doctor message.
+  // [DRUG] is replaced with the drug name that is shown on the card (rule 9: what is copied is what is shown).
+  var PLAYBOOKS = {
+    'prior-auth': {
+      label: 'Prior authorization',
+      pharm: 'Insurance flagged this for a prior authorization. What is your cash price without insurance today, and can you hold the fill or give me a short supply while my doctor submits it?',
+      doc: 'Hi Dr. [NAME], the pharmacy put [DRUG] on hold for a prior authorization. Could your office submit it, or tell me a covered alternative I can start right away?'
+    },
+    'non-formulary': {
+      label: 'Not covered',
+      pharm: 'My plan says this drug is not on its formulary. What is the cash price, and is there a generic equivalent you can fill?',
+      doc: 'Hi Dr. [NAME], [DRUG] is not covered by my plan. Could you prescribe a covered alternative in the same class, or support an exception request?'
+    },
+    'high-copay': {
+      label: 'High copay',
+      pharm: 'My copay is high. What is your lowest cash price without billing insurance, and does a discount card beat it?',
+      doc: 'Hi Dr. [NAME], my cost for [DRUG] is high. Would a generic or a lower-cost option work for ongoing refills?'
+    },
+    'daw-brand': {
+      label: 'Brand only (DAW 1)',
+      pharm: 'Does this prescription allow generic substitution, or is it marked Dispense As Written? How does the price compare?',
+      doc: 'Hi Dr. [NAME], the pharmacy flagged [DRUG] as brand only (DAW). Is a generic substitution acceptable, or do you need to send an updated prescription?'
+    }
+  };
+
+  // --- Text safety (rule 5) -------------------------------------------------------------------------------------
+  // Control characters, DEL and C1, zero-width and bidirectional/format characters.
+  var BAD = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏‪-‮⁠-⁯﻿]/g;
+
+  // One line: every run of whitespace becomes a single space.
+  function clean(text) {
+    return String(text == null ? '' : text).replace(BAD, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  // Only http(s) links are ever used as href. Returns {href, host} or null.
+  function safeUrl(raw) {
+    try {
+      var u = new URL(String(raw == null ? '' : raw).trim());
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+      return { href: u.href, host: u.hostname.replace(/^www\./, '') };
+    } catch (e) { return null; }
+  }
+
+  // Create an element: el('p', {className, ...attrs}, 'text' | node | [children]). Text is always a text node.
+  function el(tag, attrs, kids) {
+    var n = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === 'className') n.className = attrs[k]; else n.setAttribute(k, attrs[k]);
+    });
+    [].concat(kids == null ? [] : kids).forEach(function (k) {
+      n.appendChild(typeof k === 'string' || typeof k === 'number' ? document.createTextNode(String(k)) : k);
+    });
+    return n;
+  }
+
+  // Replace the contents of a container with a designed state: title, text, optional button (S5).
+  function state(container, title, text, action) {
+    container.textContent = '';
+    container.hidden = false;
+    container.appendChild(el('strong', {}, title));
+    container.appendChild(el('span', {}, text));
+    if (action) {
+      var b = el('button', { type: 'button', className: 'rw-rx-btn' }, action.label);
+      b.addEventListener('click', action.run);
+      container.appendChild(el('div', {}, b));
+    }
+  }
+
+  // --- Prices (rules 1 and 10) -----------------------------------------------------------------------------------
+  function calcPrices(nadacPerUnit, qty) {
+    var wholesale = nadacPerUnit * qty;
+    return { wholesale: wholesale, fairCash: wholesale * MARGIN_MULTIPLIER + DISPENSING_FEE };
+  }
+
+  function money(n) { return '$' + Number(n).toFixed(2); }
+
+  function unitInfo(unit) { return UNIT_PRESETS[unit] || UNIT_PRESETS.EA; }
+
+  // A usable quantity: a whole number from 1 to MAX_QTY, else the unit's default.
+  function cleanQty(value, unit) {
+    var n = Math.floor(Number(value));
+    return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_QTY) : unitInfo(unit).defaultQty;
+  }
+
+  // Brand price vs its generic: percent saved, or null when there is no generic price or it is not lower.
+  function genericSavings(drug) {
+    if (drug.gp == null || !(drug.gp > 0) || !(drug.gp < drug.p)) return null;
+    return Math.round((1 - drug.gp / drug.p) * 100);
+  }
+
+  // --- Search (FR-1.2, 5.1) ---------------------------------------------------------------------------------------
+  // Every token must appear in the name; prefix match on the first token first, then shorter names, then A-Z.
+  function rankSearch(drugs, query, limit) {
+    var tokens = String(query == null ? '' : query).trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return [];
+    var cap = limit == null ? SEARCH_LIMIT : limit;
+    return drugs
+      .map(function (d) { return { d: d, lower: d.n.toLowerCase() }; })
+      .filter(function (x) { return tokens.every(function (t) { return x.lower.indexOf(t) !== -1; }); })
+      .sort(function (a, b) {
+        var pa = a.lower.indexOf(tokens[0]) === 0 ? 0 : 1, pb = b.lower.indexOf(tokens[0]) === 0 ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        if (a.lower.length !== b.lower.length) return a.lower.length - b.lower.length;
+        return a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0;
+      })
+      .slice(0, cap)
+      .map(function (x) { return x.d; });
+  }
+
+  // The base ingredient: the first word of the name.
+  function baseName(drug) { return String(drug.n).split(' ')[0]; }
+
+  // Other forms of the same ingredient (FR-2.5), at most SIBLING_LIMIT, cheapest-form differences visible per unit.
+  function siblings(drugs, drug) {
+    var base = baseName(drug).toLowerCase() + ' ';
+    return drugs.filter(function (d) { return d !== drug && d.n.toLowerCase().indexOf(base) === 0; }).slice(0, SIBLING_LIMIT);
+  }
+
+  // Outbound link slug (5.4): the base ingredient, letters and digits only.
+  function goodRxSlug(drug) { return baseName(drug).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  function goodRxUrl(drug) { return 'https://www.goodrx.com/' + goodRxSlug(drug); }
+  var COST_PLUS_URL = 'https://www.costplusdrugs.com/medications/';
+
+  // --- Scripts (FR-3.4, rule 9) --------------------------------------------------------------------------------------
+  function pharmacistScript(reason, drug) {
+    var p = PLAYBOOKS[reason] || PLAYBOOKS['prior-auth'];
+    return p.pharm.replace(/\[DRUG\]/g, clean(drug.n));
+  }
+  function doctorMessage(reason, drug, name) {
+    var p = PLAYBOOKS[reason] || PLAYBOOKS['prior-auth'];
+    return p.doc.replace(/\[DRUG\]/g, clean(drug.n)).replace(/\[NAME\]/g, clean(name) || '[Name]');
+  }
+
+  // --- The data file (rule 4's reader; rule 12 uses it for the fixture too) ------------------------------------------
+  // Throws an Error with a plain message; the page turns it into a designed state.
+  function validateDrugs(data) {
+    function fail(msg) { throw new Error('drugs.json: ' + msg); }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) fail('not an object');
+    if (typeof data.as_of !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.as_of) || isNaN(Date.parse(data.as_of))) fail('as_of is not an ISO date');
+    if (typeof data.source !== 'string' || !data.source) fail('source is missing');
+    if (!Array.isArray(data.drugs) || data.drugs.length < MIN_DRUGS) fail('drugs is empty or not a list');
+    if (data.count !== data.drugs.length) fail('count (' + data.count + ') does not match the list (' + data.drugs.length + ')');
+    data.drugs.forEach(function (d, i) {
+      var at = 'drugs[' + i + ']: ';
+      if (!d || typeof d !== 'object') fail(at + 'not an object');
+      if (typeof d.n !== 'string' || !d.n.trim()) fail(at + 'n (name) is blank');
+      if (!UNIT_PRESETS[d.u]) fail(at + 'u (unit) is not EA, GM or ML');
+      if (typeof d.p !== 'number' || !(d.p > 0) || !Number.isFinite(d.p)) fail(at + 'p (price) is not a positive number');
+      if (!TYPE_LABELS[d.t]) fail(at + 't (type) is not G, B or B-ANDA');
+      if (typeof d.otc !== 'boolean') fail(at + 'otc is not true or false');
+      if (d.gp !== null && !(typeof d.gp === 'number' && d.gp > 0 && Number.isFinite(d.gp))) fail(at + 'gp is not null or a positive number');
+      if (typeof d.ndc !== 'string' || !/^\d{11}$/.test(d.ndc)) fail(at + 'ndc is not 11 digits');
+    });
+    return data;
+  }
+
+  // Loads and validates the data file. `signal` (an AbortSignal) lets a newer start cancel this one (rule 8).
+  function loadDrugs(signal) {
+    return fetch(PATHS.data + 'drugs.json', { cache: 'no-cache', signal: signal })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(validateDrugs);
+  }
+
+  var RX = {
+    paths: PATHS, MARGIN_MULTIPLIER: MARGIN_MULTIPLIER, DISPENSING_FEE: DISPENSING_FEE, MAX_QTY: MAX_QTY,
+    SEARCH_LIMIT: SEARCH_LIMIT, SIBLING_LIMIT: SIBLING_LIMIT, UNIT_PRESETS: UNIT_PRESETS, TYPE_LABELS: TYPE_LABELS,
+    PLAYBOOKS: PLAYBOOKS, COST_PLUS_URL: COST_PLUS_URL,
+    clean: clean, safeUrl: safeUrl, el: el, state: state,
+    calcPrices: calcPrices, money: money, unitInfo: unitInfo, cleanQty: cleanQty, genericSavings: genericSavings,
+    rankSearch: rankSearch, baseName: baseName, siblings: siblings, goodRxSlug: goodRxSlug, goodRxUrl: goodRxUrl,
+    pharmacistScript: pharmacistScript, doctorMessage: doctorMessage,
+    validateDrugs: validateDrugs, loadDrugs: loadDrugs
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = RX;
+  else root.RX = RX;
+})(typeof window !== 'undefined' ? window : globalThis);

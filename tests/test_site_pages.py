@@ -1,0 +1,101 @@
+"""The page and the repo's written promises agree (AGENTS.md rules 3, 6, S1 to S4). Plain parsers, no browser."""
+
+import re
+import shutil
+import subprocess
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGE = ROOT / "site" / "rx-reality"
+
+
+class Tags(HTMLParser):
+    """Collects every start tag as (tag, attrs dict)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str | None]]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append((tag, dict(attrs)))
+
+
+def parse(name: str) -> list[tuple[str, dict[str, str | None]]]:
+    p = Tags()
+    p.feed((PAGE / name).read_text(encoding="utf-8"))
+    return p.tags
+
+
+def test_page_area_is_a_div_not_main() -> None:
+    tags = parse("index.html")
+    assert not [t for t, _ in tags if t == "main"], "S2: the page area is a div, a <main> broke the site footer layout"
+    assert any(t == "div" and a.get("id") == "content" for t, a in tags)
+
+
+def test_page_uses_the_live_sites_relative_paths() -> None:
+    text = (PAGE / "index.html").read_text(encoding="utf-8")
+    for needed in ('href="../includes/brand.css"', 'src="../includes/rw-nav.js', 'src="../includes/rw-footer.js', 'href="./rx.css"', 'src="./rx.js"'):
+        assert needed in text, needed
+    assert 'id="rw-nav"' in text and 'id="rw-footer"' in text
+
+
+def test_every_text_input_and_result_area_is_masked_from_analytics() -> None:
+    """Rule 6: what a person types, and the areas that show it, carry data-clarity-mask="True"."""
+    tags = parse("index.html")
+    for tag, attrs in tags:
+        typed = tag in {"textarea", "select"} or (tag == "input" and attrs.get("type") in {None, "text", "search", "number"})
+        if typed:
+            assert attrs.get("data-clarity-mask") == "True", f"unmasked input: {attrs}"
+    for area in ("rx-results", "rx-detail"):
+        assert any(a.get("id") == area and a.get("data-clarity-mask") == "True" for _, a in tags), area
+
+
+def test_outbound_links_are_noopener() -> None:
+    for tag, attrs in parse("index.html"):
+        if tag == "a" and attrs.get("target") == "_blank":
+            assert "noopener" in (attrs.get("rel") or ""), attrs
+
+
+def test_the_page_stores_nothing_about_a_person() -> None:
+    """Rule 6: no storage API in the page code. (The theme script's own `rw-theme` read in index.html is the site's, read-only.)"""
+    for name in ("rx.js", "index.html"):
+        text = (PAGE / name).read_text(encoding="utf-8")
+        text = re.sub(r"localStorage\.getItem\('rw-theme'\)", "", text)
+        for api in ("localStorage", "sessionStorage", "indexedDB", "document.cookie"):
+            assert api not in text, f"{name} uses {api}"
+
+
+def test_css_uses_only_design_tokens() -> None:
+    """S1: no hard-coded colour, no id selector, every class prefixed rw-rx-."""
+    css = re.sub(r"/\*.*?\*/", "", (PAGE / "rx.css").read_text(encoding="utf-8"), flags=re.DOTALL)
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css), "hard-coded hex colour"
+    assert not re.search(r"\brgba?\(", css), "hard-coded rgb colour (use a --rw-* token or color-mix)"
+    assert not re.search(r"(^|[\s,}>+~])#[A-Za-z]", css), "id selector (use a class)"
+    for cls in set(re.findall(r"\.([A-Za-z_][\w-]*)", css)):
+        assert cls.startswith("rw-rx-") or cls in {"is-active", "is-selected", "is-main"}, cls
+
+
+def test_tokens_used_exist_in_the_live_design_system() -> None:
+    brand = ROOT / "site" / "includes" / "brand.css"
+    if not brand.is_file():
+        pytest.skip("run scripts/sync-dev-assets.ps1 first (the dev copy of brand.css is missing)")
+    defined = set(re.findall(r"(--rw-[a-z0-9-]+)\s*:", brand.read_text(encoding="utf-8")))
+    used = set(re.findall(r"var\((--rw-[a-z0-9-]+)", (PAGE / "rx.css").read_text(encoding="utf-8")))
+    assert used <= defined | {"--rw-announce-height"}, sorted(used - defined)
+
+
+def test_every_id_the_code_reads_exists_in_the_page() -> None:
+    html = (PAGE / "index.html").read_text(encoding="utf-8")
+    ids = set(re.findall(r'\bid="([^"]+)"', html))
+    for used in set(re.findall(r"\$\('([a-z0-9-]+)'\)", html)):
+        assert used in ids, used
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_javascript_tests_pass() -> None:
+    """The same run as the CI step, so one `uv run pytest -q` covers the page code too."""
+    result = subprocess.run(["node", "--test", "site/tests/rx.test.js"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=False)
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]

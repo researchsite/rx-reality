@@ -1,0 +1,40 @@
+[project]
+name = "rxreality"
+version = "0.1.0"
+description = "RxReality: a wholesale price anchor for prescriptions, built from public CMS NADAC data."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Sham", email = "shassanchi@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.28.1",
+    "typer>=0.28.0",
+]
+
+[project.scripts]
+rxreality = "rxreality:main"
+
+[build-system]
+requires = ["uv_build>=0.11.14,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "pytest>=9.2.0",
+    "respx>=0.23.1",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py313"
