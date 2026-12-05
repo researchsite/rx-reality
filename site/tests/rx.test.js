@@ -1014,3 +1014,253 @@ test('isModeHash: only an empty hash, a tab name or demo is about the page; skip
   ['', '#', '#demo', '#scan', '#list&demo', '#insurance,demo'].forEach((h) => assert.equal(RX.isModeHash(h), true, h));
   ['#content', '#rw-footer', '#main', '#scanner', '#section-1', '#demos', null].forEach((h) => assert.equal(RX.isModeHash(h), h === null, String(h)));
 });
+
+// ---- Tools for the visitor's own agent (WebMCP) ---------------------------------------------------------------------------------
+
+function agentHost(over) {
+  const state = { list: [], tabs: [], shown: [] };
+  const host = Object.assign({
+    whenReady: () => Promise.resolve(FIXTURE),
+    getList: () => state.list, setList: (l) => { state.list = l; },
+    showTab: (t) => state.tabs.push(t), showMedicine: (d, q) => state.shown.push([d.n, q])
+  }, over || {});
+  const tools = Object.fromEntries(RX.agentTools(() => host).map((t) => [t.name, t]));
+  return { tools, state, call: (name, args) => Promise.resolve(tools[name].execute(args)) };
+}
+
+test('agent tools: ten tools, each with a name, a description for the agent and a closed JSON schema', () => {
+  const t = RX.agentTools(() => null);
+  assert.equal(t.length, 10);
+  assert.deepEqual(t.map((x) => x.name), RX.AGENT_TOOL_NAMES);
+  assert.equal(new Set(t.map((x) => x.name)).size, 10);
+  t.forEach((x) => {
+    assert.match(x.name, /^rx_[a-z_]+$/);
+    assert.ok(x.description.length > 60, x.name);
+    assert.equal(x.inputSchema.type, 'object');
+    assert.equal(x.inputSchema.additionalProperties, false, x.name + ' is a closed schema');
+    assert.equal(typeof x.execute, 'function');
+    Object.keys(x.inputSchema.properties || {}).forEach((k) => assert.ok(x.inputSchema.properties[k].type, x.name + '.' + k));
+    (x.inputSchema.required || []).forEach((k) => assert.ok(x.inputSchema.properties[k], x.name + ' requires ' + k));
+  });
+});
+
+test('agent tools: the committed manifest file is the one built from rx.js (no stale copy)', () => {
+  const file = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'rx-reality', 'webmcp-tools.json'), 'utf8'));
+  assert.deepEqual(file.tools, JSON.parse(JSON.stringify(RX.agentManifest())));
+});
+
+test('agent tools: before the page has started, a tool says so instead of throwing; a failed data load is an error, not a hang', async () => {
+  const none = RX.agentTools(() => null)[2];
+  assert.match((await none.execute({ medicine: 'x' })).error, /still starting/);
+  const failing = agentHost({ whenReady: () => Promise.reject(new Error('x')) });
+  assert.match((await failing.call('rx_price', { medicine: 'lisinopril' })).error, /could not be loaded/);
+});
+
+test('rx_price: the same numbers as the page, with the date, the formula and a plain sentence', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET', quantity: 90 });
+  const m = RX.cardModel(byName('LISINOPRIL 10 MG TABLET'), 90, FIXTURE.as_of);
+  assert.equal(r.wholesale_total, m.wholesale);
+  assert.equal(r.fair_cash_total, m.fairCash);
+  assert.equal(r.wholesale_number, Number((0.03 * 90).toFixed(2)));
+  assert.equal(r.as_of, FIXTURE.as_of);
+  assert.match(r.formula, /1\.15.*6\.00/);
+  assert.match(r.message, /CMS NADAC as of 2026-11-30/);
+  assert.equal(r.quantity_was_defaulted, false);
+});
+
+test('rx_price: no quantity means the unit default and says so; bad quantities are errors, never silently changed', async () => {
+  const h = agentHost();
+  const d = await h.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET' });
+  assert.equal(d.quantity, 30);
+  assert.equal(d.quantity_was_defaulted, true);
+  assert.match(d.message, /default of 30/);
+  for (const bad of [0, -5, 1.5, 'abc', '1e3', 10000, NaN]) {
+    const r = await h.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET', quantity: bad });
+    assert.match(r.error || '', /whole number from 1 to 9999/, String(bad));
+  }
+  assert.equal((await h.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET', quantity: 9999 })).quantity, 9999);
+  assert.equal((await h.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET', quantity: '60' })).quantity, 60);
+});
+
+test('rx_price: a name that fits several medicines returns the candidates and asks; an unknown name says so', async () => {
+  const h = agentHost();
+  const many = await h.call('rx_price', { medicine: 'acyclovir' });
+  assert.equal(many.ambiguous, true);
+  assert.ok(many.candidates.length >= 2 && many.total_matches === many.candidates.length);
+  assert.match(many.message, /Which one did you mean/);
+  assert.equal(many.wholesale_total, undefined, 'no price is guessed');
+  const none = await h.call('rx_price', { medicine: 'zzzz nothing' });
+  assert.match(none.error, /No medicine/);
+  assert.match((await h.call('rx_price', { medicine: '' })).error, /No medicine/);
+  assert.match((await h.call('rx_price', {})).error, /No medicine/);
+  assert.match((await h.call('rx_price', undefined)).error, /No medicine/);
+});
+
+test('rx_price: a full name beats a partial one, and hostile text is just text', async () => {
+  const h = agentHost();
+  assert.equal((await h.call('rx_price', { medicine: 'acyclovir 5% ointment', quantity: 15 })).medicine, 'ACYCLOVIR 5% OINTMENT');
+  assert.equal((await h.call('rx_price', { medicine: '  ACYCLOVIR   5%  OINTMENT ', quantity: 15 })).medicine, 'ACYCLOVIR 5% OINTMENT');
+  const evil = await h.call('rx_price', { medicine: '<img src=x onerror=alert(1)> ' + 'x'.repeat(5000) });
+  assert.ok(evil.error && evil.error.length < 400, 'long input is cut in the message');
+});
+
+test('rx_price: a brand with a lower generic includes the generic alternative; a plain generic does not', async () => {
+  const h = agentHost();
+  const brand = await h.call('rx_price', { medicine: 'ELIQUIS 5 MG TABLET', quantity: 60 });
+  assert.equal(brand.generic_alternative.pct, 96);
+  assert.match(brand.message, /generic is about 96% lower/);
+  assert.equal((await h.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET' })).generic_alternative, undefined);
+});
+
+test('rx_search_medicines: limits, filters and the page\'s own ranking', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_search_medicines', { query: 'acyclovir' });
+  assert.equal(r.total_matches, 3);
+  assert.equal(r.results.length, 3);
+  assert.equal((await h.call('rx_search_medicines', { query: 'acyclovir', limit: 1 })).results.length, 1);
+  assert.equal((await h.call('rx_search_medicines', { query: 'acyclovir', unit: 'GM' })).results.length, 2);
+  assert.equal((await h.call('rx_search_medicines', { query: 'acyclovir', brand_or_generic: 'brand' })).results.length, 0);
+  assert.equal((await h.call('rx_search_medicines', { query: 'eliquis', brand_or_generic: 'brand' })).results.length, 1);
+  assert.equal((await h.call('rx_search_medicines', { query: '' })).results.length, 0);
+  assert.equal((await h.call('rx_search_medicines', { query: 'a', limit: 99999 })).returned <= 25, true);
+  assert.deepEqual(r.results.map((x) => x.name), RX.rankSearch(D, 'acyclovir', 25).map((d) => d.n));
+});
+
+test('rx_other_forms: each form in its own unit, flagged when it differs', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_other_forms', { medicine: 'ACYCLOVIR 5% OINTMENT' });
+  assert.equal(r.total_forms, 2);
+  assert.equal(r.forms.find((f) => f.name === 'ACYCLOVIR 800 MG TABLET').different_unit_from_selected, true);
+  assert.match((await h.call('rx_other_forms', { medicine: 'acyclovir' })).error, /matches 3 medicines/);
+});
+
+test('rx_explain_insurance_message: codes and phrases, an unknown message, and an empty one', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_explain_insurance_message', { message: 'Reject 75, refill too soon' });
+  assert.deepEqual(r.explanations.map((e) => e.id), ['prior-auth', 'refill-too-soon']);
+  assert.equal(r.recognised, true);
+  assert.equal(r.explanations[0].script_reason, 'prior-auth');
+  const unknown = await h.call('rx_explain_insurance_message', { message: 'banana' });
+  assert.equal(unknown.recognised, false);
+  assert.match(unknown.message, /not in the table/);
+  assert.match((await h.call('rx_explain_insurance_message', {})).error, /No message/);
+  assert.match((await h.call('rx_explain_insurance_message', { message: '   ' })).error, /No message/);
+});
+
+test('rx_get_scripts: pharmacist and doctor text for the right drug, the links, and the Cost Plus words', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_get_scripts', { medicine: 'ELIQUIS 5 MG TABLET', reason: 'daw-brand', doctor_name: 'Lee' });
+  assert.equal(r.reason, 'daw-brand');
+  assert.ok(r.message_to_doctor.includes('Dr. Lee') && r.message_to_doctor.includes('ELIQUIS 5 MG TABLET'));
+  assert.equal(r.goodrx_url, 'https://www.goodrx.com/eliquis');
+  assert.equal(r.cost_plus_search_for, 'eliquis 5 mg tablet');
+  assert.equal((await h.call('rx_get_scripts', { medicine: 'ELIQUIS 5 MG TABLET', reason: 'constructor' })).reason, 'prior-auth', 'an unknown reason falls back, inherited names too');
+  assert.equal((await h.call('rx_get_scripts', { medicine: 'ELIQUIS 5 MG TABLET' })).reason, 'prior-auth');
+});
+
+test('rx_explain_term: by key, by label, partial, unknown and listing', async () => {
+  const h = agentHost();
+  assert.match((await h.call('rx_explain_term', { term: 'prior-auth' })).plain_english, /approval/);
+  assert.equal((await h.call('rx_explain_term', { term: 'Prior authorization' })).key, 'prior-auth');
+  assert.equal((await h.call('rx_explain_term', { term: 'formul' })).key, 'formulary');
+  const list = await h.call('rx_explain_term', {});
+  assert.equal(list.found, false);
+  assert.equal(list.terms.length, Object.keys(RX.GLOSSARY).length);
+  assert.equal((await h.call('rx_explain_term', { term: 'constructor' })).found, false);
+  assert.equal((await h.call('rx_explain_term', undefined)).found, false);
+});
+
+test('rx_price_prescription: priced, needs_quantity, choose and not_found lines; totals cover only the priced ones', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_price_prescription', { medicines: [
+    { drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 90, quantity_unit: 'tablets' },
+    { drug_name: 'Acyclovir', strength: '5%', form: 'ointment', quantity: 1, quantity_unit: 'tube' },
+    { drug_name: 'Acyclovir', strength: '5%', form: 'ointment', quantity: 30, quantity_unit: 'g' },
+    { drug_name: 'Acyclovir' },
+    { drug_name: 'Nonexistium', quantity: 5 }
+  ] });
+  assert.deepEqual(r.lines.map((l) => l.status), ['priced', 'needs_quantity', 'priced', 'choose', 'not_found']);
+  assert.match(r.lines[1].note, /1 tube.*per gram/);
+  assert.equal(r.lines[3].candidates.length, 3);
+  assert.equal(r.counts.priced, 2);
+  assert.equal(r.totals_for_priced_lines.count, 2);
+  const a = RX.listView([{ drug: byName('LISINOPRIL 10 MG TABLET'), qty: 90 }, { drug: byName('ACYCLOVIR 5% OINTMENT'), qty: 30 }]);
+  assert.equal(r.totals_for_priced_lines.wholesale, a.wholesale);
+  assert.equal(r.totals_for_priced_lines.fair_cash, a.fairCash);
+});
+
+test('rx_price_prescription: nothing, junk, more than ten lines, and hostile text are all handled', async () => {
+  const h = agentHost();
+  assert.match((await h.call('rx_price_prescription', { medicines: [] })).error, /at least one line/);
+  assert.match((await h.call('rx_price_prescription', {})).error, /at least one line/);
+  assert.match((await h.call('rx_price_prescription', { medicines: [null, 5, {}] })).error, /at least one line/);
+  const twelve = Array.from({ length: 12 }, () => ({ drug_name: 'Lisinopril', strength: '10 mg', quantity: 30 }));
+  assert.equal((await h.call('rx_price_prescription', { medicines: twelve })).lines.length, 10);
+  const q = await h.call('rx_price_prescription', { medicines: [{ drug_name: 'Lisinopril', strength: '10 mg', quantity: '1e3' }] });
+  assert.equal(q.lines[0].status, 'needs_quantity', 'an unreadable quantity is asked for, never priced');
+});
+
+test('rx_my_list: add, update, get, remove, clear, ambiguity, full list and bad quantity; the page is told each time', async () => {
+  let notified = 0;
+  const h = agentHost({ setList: (l) => { h.state.list = l; notified += 1; } });
+  const add = await h.call('rx_my_list', { action: 'add', medicine: 'LISINOPRIL 10 MG TABLET', quantity: 90 });
+  assert.equal(add.count, 1);
+  assert.match(add.message, /Added LISINOPRIL/);
+  assert.equal((await h.call('rx_my_list', { action: 'add', medicine: 'LISINOPRIL 10 MG TABLET', quantity: 30 })).items[0].quantity, 30);
+  assert.equal((await h.call('rx_my_list', { action: 'add', medicine: 'ELIQUIS 5 MG TABLET', quantity: 60 })).count, 2);
+  const got = await h.call('rx_my_list', { action: 'get' });
+  assert.equal(got.count, 2);
+  assert.equal(got.totals.wholesale, RX.listView(h.state.list).wholesale);
+  assert.match((await h.call('rx_my_list', { action: 'add', medicine: 'acyclovir' })).error, /matches 3/);
+  assert.match((await h.call('rx_my_list', { action: 'add', medicine: 'LISINOPRIL 10 MG TABLET', quantity: 0 })).error, /whole number/);
+  assert.match((await h.call('rx_my_list', { action: 'fly' })).error, /action must be/);
+  assert.equal((await h.call('rx_my_list', { action: 'remove', medicine: 'ELIQUIS 5 MG TABLET' })).count, 1);
+  assert.match((await h.call('rx_my_list', { action: 'remove', medicine: 'ELIQUIS 5 MG TABLET' })).message, /was not on the list/);
+  assert.equal((await h.call('rx_my_list', { action: 'clear' })).count, 0);
+  assert.ok(notified >= 4, 'the page redraws after every change');
+  h.state.list = Array.from({ length: RX.LIST_MAX }, (_, i) => ({ drug: plain('D' + i), qty: 1 }));
+  assert.match((await h.call('rx_my_list', { action: 'add', medicine: 'LISINOPRIL 10 MG TABLET', quantity: 5 })).error, /list is full/);
+});
+
+test('rx_show: switches tab or opens a price card; ambiguity and bad input are errors', async () => {
+  const h = agentHost();
+  assert.equal((await h.call('rx_show', { tab: 'scan' })).shown, 'scan');
+  assert.deepEqual(h.state.tabs, ['scan']);
+  const r = await h.call('rx_show', { medicine: 'ELIQUIS 5 MG TABLET', quantity: 60 });
+  assert.equal(r.shown, 'price card');
+  assert.deepEqual(h.state.shown, [['ELIQUIS 5 MG TABLET', 60]]);
+  assert.match((await h.call('rx_show', { tab: 'nowhere' })).error, /tab must be/);
+  assert.match((await h.call('rx_show', {})).error, /Give a tab/);
+  assert.match((await h.call('rx_show', { medicine: 'acyclovir' })).error, /matches 3/);
+  assert.match((await h.call('rx_show', { medicine: 'ELIQUIS 5 MG TABLET', quantity: -1 })).error, /whole number/);
+  assert.equal(h.state.shown.length, 1, 'a rejected call changes nothing on screen');
+});
+
+test('rx_page_info: the date, the count, the formula and every tool name', async () => {
+  const r = await agentHost().call('rx_page_info', {});
+  assert.equal(r.as_of, FIXTURE.as_of);
+  assert.equal(r.medicines_in_file, FIXTURE.count);
+  assert.deepEqual(r.tools, RX.AGENT_TOOL_NAMES);
+  assert.match(r.formula, /1\.15/);
+  assert.equal(r.quantity_limit, 9999);
+});
+
+test('resolveMedicine: one exact row, one search hit, several, none, blank', () => {
+  assert.equal(RX.resolveMedicine(D, 'eliquis 5 mg tablet').status, 'one');
+  assert.equal(RX.resolveMedicine(D, 'eliquis').status, 'one');
+  assert.equal(RX.resolveMedicine(D, 'acyclovir').status, 'many');
+  assert.equal(RX.resolveMedicine(D, 'acyclovir').total, 3);
+  assert.equal(RX.resolveMedicine(D, 'qqqq').status, 'none');
+  assert.equal(RX.resolveMedicine(D, '   ').status, 'none');
+  assert.equal(RX.resolveMedicine(D, null).status, 'none');
+});
+
+test('the tools never reach the network and never store anything: their source has no fetch, storage or timers', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'rx-reality', 'rx.js'), 'utf8');
+  const start = src.indexOf('// --- Tools for the visitor\'s own agent');
+  const end = src.indexOf('// A designed message for a file that did not load');
+  const block = src.slice(start, end);
+  assert.ok(block.length > 3000);
+  ['fetch(', 'XMLHttpRequest', 'localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'setTimeout', 'setInterval', 'sendBeacon', 'WebSocket'].forEach((w) => assert.ok(!block.includes(w), w));
+});

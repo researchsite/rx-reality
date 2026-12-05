@@ -37,7 +37,7 @@ def test_page_area_is_a_div_not_main() -> None:
 
 def test_page_uses_the_live_sites_relative_paths() -> None:
     text = (PAGE / "index.html").read_text(encoding="utf-8")
-    for needed in ('href="../includes/brand.css"', 'src="../includes/rw-nav.js', 'src="../includes/rw-footer.js', 'href="./rx.css?v=', 'src="./rx.js?v=', 'src="./rx-app.js?v='):
+    for needed in ('href="../includes/brand.css"', 'src="../includes/rw-nav.js', 'src="../includes/rw-footer.js', 'href="./rx.css?v=', 'src="./rx.js?v=', 'src="./rx-webmcp.js?v=', 'src="./rx-app.js?v='):
         assert needed in text, needed
     assert 'id="rw-nav"' in text and 'id="rw-footer"' in text
 
@@ -119,12 +119,12 @@ def test_ids_the_code_creates_are_really_created_there() -> None:
         assert f"id: '{created}'" in app or f"id: '{created}'," in app, created
 
 
-def test_the_three_page_files_share_one_cache_version() -> None:
-    """A browser holding an old rx.js next to a new rx-app.js breaks the page: all three carry the same ?v=."""
+def test_the_four_page_files_share_one_cache_version() -> None:
+    """A browser holding an old rx.js next to a new rx-app.js breaks the page: all four carry the same ?v=."""
     html = (PAGE / "index.html").read_text(encoding="utf-8")
-    versions = set(re.findall(r'(?:href|src)="\./rx(?:-app)?\.(?:css|js)\?v=(\d+)"', html))
+    versions = set(re.findall(r'(?:href|src)="\./rx(?:-app|-webmcp)?\.(?:css|js)\?v=(\d+)"', html))
     assert len(versions) == 1, versions
-    assert len(re.findall(r'\./rx(?:-app)?\.(?:css|js)\?v=', html)) == 3
+    assert len(re.findall(r'\./rx(?:-app|-webmcp)?\.(?:css|js)\?v=', html)) == 4
 
 
 def test_inputs_built_by_the_code_are_masked_from_analytics_too() -> None:
@@ -138,7 +138,7 @@ def test_inputs_built_by_the_code_are_masked_from_analytics_too() -> None:
 
 def test_the_publish_script_copies_every_file_of_the_page() -> None:
     script = (ROOT / "scripts" / "publish-to-site.ps1").read_text(encoding="utf-8")
-    for f in ("index.html", "rx.css", "rx.js", "rx-app.js", "sample-prescription.svg", "sample-rejection.svg"):
+    for f in ("index.html", "rx.css", "rx.js", "rx-app.js", "rx-webmcp.js", "webmcp-tools.json", "sample-prescription.svg", "sample-rejection.svg"):
         assert f'"{f}"' in script, f
 
 
@@ -152,7 +152,7 @@ def test_the_javascript_tests_pass() -> None:
 def test_the_app_uses_the_one_quantity_parser() -> None:
     """Rule 10: both quantity handlers call RX.parseQty (tested in rx.test.js); the app holds no second copy of the check."""
     app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
-    assert app.count("RX.parseQty(") == 3  # custom box (input, change) and the list rows
+    assert app.count("RX.parseQty(") == 4  # custom box (input, change), the list rows and the scan cards
     assert "Math.floor(Number(" not in app
 
 
@@ -182,3 +182,26 @@ def test_every_info_icon_names_a_term_and_is_a_button() -> None:
     assert len(icons) >= 10
     for tag, a in icons:
         assert tag == "button" and a.get("type") == "button", a
+
+
+def test_the_agent_tools_are_declared_before_the_sites_nav_script_reads_them() -> None:
+    """The nav script registers window.RW_PAGE_TOOLS once, when it runs: rx.js, then rx-webmcp.js, must come before it, and in <head>."""
+    html = (PAGE / "index.html").read_text(encoding="utf-8")
+    head = html[: html.index("</head>")]
+    assert head.index('src="./rx.js?v=') < head.index('src="./rx-webmcp.js?v=')
+    assert html.index('src="./rx-webmcp.js?v=') < html.index('src="../includes/rw-nav.js')
+    assert "webmcp:" not in html, "a webmcp:* meta tag would stop the nav script registering ALL tools (it returns early when one exists)"
+
+
+def test_the_agent_tools_file_has_no_network_storage_or_timers() -> None:
+    text = (PAGE / "rx-webmcp.js").read_text(encoding="utf-8")
+    for word in ("fetch(", "XMLHttpRequest", "localStorage", "sessionStorage", "indexedDB", "document.cookie", "sendBeacon", "WebSocket"):
+        assert word not in text, word
+    assert "window.RW_PAGE_TOOLS" in text and "registerTool" in text
+
+
+def test_the_costplus_button_copies_the_name_and_says_so() -> None:
+    html = (PAGE / "index.html").read_text(encoding="utf-8")
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "we copy the name" in html and 'id="rx-costplus-note"' in html
+    assert "$('rx-link-costplus').addEventListener('click'" in app and "RX.copyText(term" in app

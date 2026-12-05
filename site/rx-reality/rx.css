@@ -68,6 +68,9 @@
 .rw-rx-item h3 { font-family: var(--rw-font-display); font-size: 0.98rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
 .rw-rx-item-said { font-size: 0.82rem; color: var(--rw-text-muted); margin: 0 0 0.5rem; }
 .rw-rx-item select { width: 100%; min-height: 44px; margin: 0.25rem 0 0.6rem; }
+.rw-rx-item-qty { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; }
+.rw-rx-item-price { margin: 0 0 0.6rem; }
+.rw-rx-item-price .rw-rx-calc { margin-bottom: 0.4rem; }
 .rw-rx-item-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .rw-rx-list-out { display: grid; gap: 0.5rem; margin-bottom: 0.75rem; }
 .rw-rx-list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 0.6rem; align-items: center; padding: 0.6rem 0.8rem; border: 1px solid var(--rw-border); border-radius: var(--rw-r); background: var(--rw-card); }

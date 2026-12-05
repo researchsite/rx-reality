@@ -26,6 +26,13 @@
     aiRaw: '',                        // the model's answer with [NAME] still in it, so the doctor's name can change after
     shown: {}                         // what is on screen per text box: Copy reads THIS, not a second copy (rule 9)
   };
+  // Tools for the visitor's own agent wait for the price file here (rx-webmcp.js declares them; RX.agentTools runs them).
+  var resolveReady = null, rejectReady = null, dataReady = null;
+  function newReady() {
+    dataReady = new Promise(function (resolve, reject) { resolveReady = resolve; rejectReady = reject; });
+    dataReady.catch(function () {});               // an unhandled rejection is not an error: the next load makes a new promise
+  }
+  newReady();
   var loadGen = RX.generation();      // a newer load or Clear makes an older answer stale (rule 8)
   var loadCtl = null;
   var footerNode = document.getElementById('rx-footer-note');
@@ -153,6 +160,7 @@
     }, function (e) {
       if (!loadGen.current(token) || (e && e.name === 'AbortError')) return;
       S.data = null;
+      rejectReady(); newReady();
       $('rx-asof').textContent = 'Price file not available';
       var m = RX.describeLoadError(e, navigator.onLine);
       RX.state($('rx-state'), m.title, m.text, { label: 'Try again', run: load });
@@ -165,6 +173,7 @@
     S.list = [];                                  // list rows hold rows of the old file too
     renderList();
     S.data = data;
+    resolveReady(data);
     S.drug = null;                                // a selection of the old file must not outlive it
     $('rx-detail').hidden = true;
     $('rx-hint').hidden = false;
@@ -262,6 +271,7 @@
     $('rx-detail').hidden = false;
     $('rx-hint').hidden = true;
     $('rx-add-note').textContent = '';
+    $('rx-costplus-note').textContent = '';
     renderQtyControls();
     updateCard();
     onSelect();
@@ -585,6 +595,16 @@
     resetCopyButtons();
   }
 
+  $('rx-link-costplus').addEventListener('click', function () {
+    var term = S.shown['rx-costplus-term'];
+    var note = $('rx-costplus-note');
+    if (!term) return;
+    note.textContent = 'Opening Cost Plus. Paste "' + term + '" into their search box.';
+    RX.copyText(term, navigator.clipboard).then(function (ok) {
+      note.textContent = ok ? 'Copied "' + term + '". On the Cost Plus page, paste it into their search box (Ctrl+V, or long-press and Paste).'
+        : 'We could not copy automatically. Use "Copy again" below, then paste it into the Cost Plus search box.';
+    });
+  });
   $('rx-add-list').addEventListener('click', function () {
     if (!S.drug) return;
     var result = addToList(S.drug, S.qty);
@@ -790,40 +810,75 @@
 
   function scanItemCard(scan, i, adders, allNote) {
     var m = RX.matchScan(S.data.drugs, scan);
-    var said = [[scan.drug, scan.strength, scan.form].filter(Boolean).join(' ')];
+    var said = [scan.drug, scan.strength, scan.form].filter(Boolean).join(' ');
     var line = el('p', { className: 'rw-rx-item-said' }, [
       el('span', {}, (scan.quantity ? 'Quantity ' + scan.quantity + (scan.quantityUnit ? ' ' + scan.quantityUnit : '') : 'No quantity found') + (scan.days ? ' · ' + scan.days + ' days' : '') + (scan.directions ? ' · ' + scan.directions : '')),
       ' ', termButton('disp'), termButton('sig')
     ]);
-    var card = el('div', { className: 'rw-rx-item' }, [el('h3', {}, (i + 1) + '. ' + said[0]), line]);
+    var card = el('div', { className: 'rw-rx-item' }, [el('h3', {}, (i + 1) + '. ' + said), line]);
     if (!m.matches.length) {
       card.appendChild(el('p', {}, 'Nothing in the NADAC file matches "' + m.query + '". Try the generic name, or the first word, in the "Price a medicine" tab.'));
       return card;
     }
     card.appendChild(el('p', { className: 'rw-rx-qty-hint' }, m.exact ? 'Matching medicine:' : 'No exact strength or form match. These share the name, so pick the right one:'));
-    var selectBox = el('select', { className: 'rw-rx-input', 'data-clarity-mask': 'True', 'aria-label': 'Matching medicine for ' + said[0] },
+    var selectBox = el('select', { className: 'rw-rx-input', 'data-clarity-mask': 'True', 'aria-label': 'Matching medicine for ' + said },
       m.matches.map(function (d, j) { return el('option', { value: String(j) }, RX.clean(d.n) + ' (' + RX.unitPrice(d.p) + ' / ' + d.u + ')'); }));
     card.appendChild(selectBox);
     function chosen() { return m.matches[Number(selectBox.value)]; }
+
+    // The price, right here: the quantity comes from the prescription when it fits the price unit, otherwise the person types it in this box.
+    var qtyBox = el('input', { type: 'number', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'aria-label': 'Quantity for ' + said });
+    var qtyLabel = el('span', { className: 'rw-rx-qty-hint' }, '');
+    var price = el('div', { className: 'rw-rx-item-price', 'aria-live': 'polite' });
     var note = el('p', { className: 'rw-rx-copy-status' }, '');
-    var q = function () { return RX.scanQuantity(chosen(), scan); };
+    function qtyNow() { return RX.parseQty(qtyBox.value); }
+    function drawPrice() {
+      var d = chosen(), q = qtyNow();
+      price.textContent = '';
+      qtyLabel.textContent = 'Quantity in ' + RX.unitInfo(d.u).label + ':';
+      if (!q) {
+        price.appendChild(el('p', { className: 'rw-rx-qty-hint' }, 'Type the quantity to see the price. ' + RX.unitPrice(d.p) + ' / ' + d.u + ' (CMS NADAC as of ' + RX.clean(S.data.as_of) + ').'));
+        return;
+      }
+      var cm = RX.cardModel(d, q, S.data.as_of);
+      price.appendChild(el('div', { className: 'rw-rx-calc' }, [
+        el('div', { className: 'rw-rx-cell' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['The pharmacy pays ', termButton('wholesale')]), el('div', { className: 'rw-rx-cell-val' }, cm.wholesale)]),
+        el('div', { className: 'rw-rx-cell is-main' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Fair cash target ', termButton('fair-cash')]), el('div', { className: 'rw-rx-cell-val' }, cm.fairCash)])
+      ]));
+      price.appendChild(el('p', { className: 'rw-rx-qty-hint' }, cm.qty + ' ' + cm.unitLabel + ' × ' + cm.perUnit + '. ' + cm.asOfNote));
+      var saving = RX.savingLine(cm);
+      if (saving) price.appendChild(el('div', { className: 'rw-rx-callout rw-rx-callout--saving' }, saving));
+    }
+    function useScanQuantity() {                    // after a new pick: the prescription's quantity if it fits this medicine, else empty and say why
+      var t = RX.scanQuantity(chosen(), scan);
+      qtyBox.value = t.qty ? String(t.qty) : '';
+      note.textContent = t.qty ? '' : t.note;
+      drawPrice();
+    }
+    selectBox.addEventListener('change', useScanQuantity);
+    qtyBox.addEventListener('input', function () { note.textContent = ''; drawPrice(); });
+    var qtyRow = el('label', { className: 'rw-rx-item-qty' }, [qtyLabel, qtyBox]);
+    card.appendChild(qtyRow);
+    card.appendChild(price);
+
     var actions = el('div', { className: 'rw-rx-item-actions' });
     var add = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'Add to my list');
-    var open = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'See price and what to say');
+    var open = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'What to say at the pharmacy');
     function tryAdd() {
-      var d = chosen(), qq = q();
-      if (!qq.qty) { note.textContent = qq.note + ' Use "See price and what to say" to set it.'; return false; }
-      var result = addToList(d, qq.qty);
+      var q = qtyNow();
+      if (!q) { note.textContent = 'Type the quantity first.'; return 'ask'; }
+      var result = addToList(chosen(), q);
       note.textContent = result === 'full' ? 'Your list is full (' + RX.LIST_MAX + ' medicines).' : result === 'updated' ? 'Updated on your list.' : 'Added to your list.';
-      return result !== 'full';
+      return result === 'full' ? 'full' : 'ok';
     }
     add.addEventListener('click', tryAdd);
-    open.addEventListener('click', function () { selectWith(chosen(), q()); });
+    open.addEventListener('click', function () { selectWith(chosen(), { qty: qtyNow(), note: '' }); });
     actions.appendChild(add);
     actions.appendChild(open);
     card.appendChild(actions);
     card.appendChild(note);
-    adders.push(function () { var qq = q(); if (!qq.qty) return 'ask'; return addToList(chosen(), qq.qty) === 'full' ? 'full' : 'ok'; });
+    adders.push(function () { return qtyNow() ? tryAdd() : 'ask'; });
+    useScanQuantity();
     return card;
   }
 
@@ -905,6 +960,18 @@
   all('[data-rx-q]').forEach(function (c) {
     c.addEventListener('click', function () { $('rx-search').value = c.getAttribute('data-rx-q'); render(); $('rx-search').focus(); });
   });
+
+  window.RxAgentHost = {
+    whenReady: function () { return S.data ? Promise.resolve(S.data) : dataReady; },
+    getList: function () { return S.list; },
+    setList: function (list) { S.list = list; renderList(); },
+    showTab: function (id) { showTab(id, true); },
+    showMedicine: function (drug, qty) {
+      showTab('price', true);
+      select(drug);
+      if (qty) { setQty(qty); var box = $('rx-qty-custom'); if (box) box.value = String(S.qty); }
+    }
+  };
 
   applyAddress();
   renderList();

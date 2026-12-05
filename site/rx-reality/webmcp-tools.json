@@ -1,0 +1,268 @@
+{
+  "site": "RxReality",
+  "page": "https://rawweights.com/rx-reality/",
+  "protocol": "WebMCP (document.modelContext.registerTool) and window.RxReality.call(name, args)",
+  "docs": "docs/webmcp.md",
+  "tools": [
+    {
+      "name": "rx_page_info",
+      "description": "What RxReality is, which NADAC date the prices come from, how prices are worked out, and which tools exist. Call this first when you need the date, the formula or the limits to quote them.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rx_search_medicines",
+      "description": "Find medicines in the NADAC file by name (every word must appear, e.g. \"acyclovir ointment\"). Returns up to `limit` ranked matches with the per-unit price. Use rx_price for a total.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Words from the medicine name, e.g. \"atorvastatin 20\"."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25,
+            "description": "How many results (default 10)."
+          },
+          "brand_or_generic": {
+            "type": "string",
+            "enum": [
+              "any",
+              "generic",
+              "brand"
+            ],
+            "description": "Optional filter."
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "any",
+              "EA",
+              "GM",
+              "ML"
+            ],
+            "description": "Optional filter by pricing unit."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rx_price",
+      "description": "Price one medicine for a quantity: what pharmacies pay (wholesale, CMS NADAC) and the fair cash target. `medicine` must identify exactly one row; if it matches several you get the candidates back and must ask the person. quantity is a count of tablets/units for EA medicines, grams for GM and millilitres for ML. Omit quantity to use the default for the unit (30 / 15 / 30) and say so.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "medicine": {
+            "type": "string",
+            "description": "Full or partial name, e.g. \"ATORVASTATIN 20 MG TABLET\" or \"atorvastatin 20\"."
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999,
+            "description": "Amount in the medicine's own unit."
+          }
+        },
+        "required": [
+          "medicine"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rx_other_forms",
+      "description": "Other forms of the same medicine (cream vs ointment vs tablet), each priced per its OWN unit: never compare EA with GM as if equal. Matched on the first word of the name, so check strength and form.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "medicine": {
+            "type": "string",
+            "description": "One medicine, as for rx_price."
+          }
+        },
+        "required": [
+          "medicine"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rx_explain_insurance_message",
+      "description": "Explain, in plain English, what an insurance or pharmacy rejection message or reject code means (for example \"Reject 75\", \"refill too soon\", \"step therapy\"), what to ask the pharmacist, and which script fits. It is a fixed table, not a guess: if the message is not recognised the result says so.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "The text or code exactly as the pharmacy or plan gave it. Do not include names or IDs."
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rx_get_scripts",
+      "description": "The words to say to the pharmacist and to send to the doctor when insurance blocks a fill, for one medicine and one reason, plus the GoodRx and Cost Plus links and the words to search for on Cost Plus (their site cannot be searched from here).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "medicine": {
+            "type": "string",
+            "description": "One medicine, as for rx_price."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "prior-auth",
+              "non-formulary",
+              "high-copay",
+              "daw-brand"
+            ],
+            "description": "Why the fill was blocked (default prior-auth)."
+          },
+          "doctor_name": {
+            "type": "string",
+            "description": "Optional, used only in the message text."
+          }
+        },
+        "required": [
+          "medicine"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rx_explain_term",
+      "description": "Plain-English meaning of a medical or insurance word used by the page (NADAC, generic, prior authorization, formulary, Sig, Disp, copay, deductible, EA/GM/ML ...). Without `term` it lists every term it can explain.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "description": "A term or its key, e.g. \"prior authorization\" or \"prior-auth\"."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rx_price_prescription",
+      "description": "Price every line of a prescription YOU have already read (for example from a photo with your own vision). Pass each line as drug_name, strength, form, quantity and quantity_unit exactly as printed. Each line comes back as priced (one clear match and a quantity that fits the price unit), needs_quantity (e.g. \"1 tube\" for a per-gram medicine), choose (several matches) or not_found. Nothing is guessed. The totals cover only the priced lines.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "medicines": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "drug_name": {
+                  "type": "string",
+                  "description": "Medicine as printed."
+                },
+                "strength": {
+                  "type": "string",
+                  "description": "e.g. \"20 mg\" (optional)."
+                },
+                "form": {
+                  "type": "string",
+                  "description": "tablet, capsule, ointment, patch ... (optional)."
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9999,
+                  "description": "The number after Disp / Qty / #."
+                },
+                "quantity_unit": {
+                  "type": "string",
+                  "description": "What the number counts, as printed: tablets, g, mL, tube, pen ... (optional)."
+                }
+              },
+              "required": [
+                "drug_name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "medicines"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rx_my_list",
+      "description": "The visitor's \"My list\" of medicines on the page (several medicines priced together, kept only in this tab). action: get, add (medicine + quantity), remove (medicine) or clear. The page updates on screen when you change it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "get",
+              "add",
+              "remove",
+              "clear"
+            ]
+          },
+          "medicine": {
+            "type": "string",
+            "description": "For add and remove: one medicine, as for rx_price."
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999,
+            "description": "For add."
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rx_show",
+      "description": "Show something to the visitor on the page: switch tab (price, scan, insurance, list) and/or open a medicine's price card with a quantity. This changes what is on screen, so use it when the person asks to \"show me\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "type": "string",
+            "enum": [
+              "price",
+              "scan",
+              "insurance",
+              "list"
+            ]
+          },
+          "medicine": {
+            "type": "string",
+            "description": "One medicine, as for rx_price. Opens its price card."
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}
