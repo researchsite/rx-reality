@@ -106,7 +106,7 @@ def test_open_graph_is_complete() -> None:
     assert m["og:type"] == "website" and m["og:site_name"] == "RawWeights"
     assert m["og:title"] == parsed().title.strip()
     assert 60 <= len(m["og:description"]) <= 200
-    assert m["og:image"].startswith("https://rawweights.com/rx-reality/") and m["og:image"].endswith(".png")
+    assert m["og:image"] == "https://rawweights.com/images/rx-reality-og.png", "the site keeps its share images in /images"
     assert (m["og:image:width"], m["og:image:height"]) == ("1200", "630")
     assert len(m["og:image:alt"]) >= 40
 
@@ -122,16 +122,19 @@ def test_twitter_card_is_complete_and_matches_open_graph() -> None:
 
 def test_the_share_image_exists_is_1200_by_630_and_is_light_enough() -> None:
     name = parsed().meta["og:image"].rsplit("/", 1)[1]
-    data = (PAGE / name).read_bytes()
+    assert name == "rx-reality-og.png"
+    data = (PAGE.parent.parent / "assets" / "og" / name).read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
     width, height = struct.unpack(">II", data[16:24])
     assert (width, height) == (1200, 630)
     assert len(data) < 600_000, "a share image over 600 KB is slow to unfurl"
 
 
-def test_the_share_image_is_published_with_the_page() -> None:
+def test_the_share_image_is_published_to_the_sites_images_folder_not_next_to_the_page() -> None:
     script = (PAGE.parent.parent / "scripts" / "publish-to-site.ps1").read_text(encoding="utf-8")
-    assert '"og-image.png"' in script
+    assert 'To = "images\\rx-reality-og.png"' in script
+    assert "og-image.png" not in script
+    assert not (PAGE / "og-image.png").exists(), "the image lives in assets/og and is copied to /images on publish"
 
 
 def test_structured_data_is_valid_and_describes_the_app_the_faq_and_the_path() -> None:
