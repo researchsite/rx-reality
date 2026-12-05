@@ -11,7 +11,9 @@
     data: null,                       // the validated drugs.json
     filters: { type: 'all', unit: 'all' },
     drug: null,                       // the selected row of S.data.drugs
-    qty: 0
+    qty: 0,
+    reason: RX.DEFAULT_REASON,
+    shown: {}                         // what is on screen per text box: Copy reads THIS, not a second copy (rule 9)
   };
   var loadGen = RX.generation();      // a newer load or Clear makes an older answer stale (rule 8)
   var loadCtl = null;
@@ -176,7 +178,7 @@
 
   // Hooks the later tickets fill in (other forms, scripts, links, on-device AI).
   function onReady() {}
-  function onSelect() { renderForms(); }
+  function onSelect() { renderForms(); renderTabs(); renderHandoff(); }
   function onCard(m) { renderSaving(m); }
 
   // Other forms of the same medicine (T4): each in its own unit; picking one selects it and keeps a sensible quantity.
@@ -194,6 +196,63 @@
       list.appendChild(el('li', {}, b));
     });
     if (v.total > v.items.length) list.appendChild(el('li', { className: 'rw-rx-muted' }, 'Showing ' + v.items.length + ' of ' + v.total + ' forms. Search the full name to see the others.'));
+  }
+
+  // Links and the two scripts (T5). The links only get an href after RX.safeUrl accepted them (rule 5).
+  function renderTabs() {
+    var box = $('rx-tabs');
+    box.textContent = '';
+    Object.keys(RX.PLAYBOOKS).forEach(function (key) {
+      var b = el('button', { type: 'button', className: 'rw-rx-tab' + (key === S.reason ? ' is-active' : ''), 'aria-pressed': key === S.reason ? 'true' : 'false' }, RX.PLAYBOOKS[key].label);
+      b.addEventListener('click', function () { S.reason = key; renderTabs(); renderHandoff(); });
+      box.appendChild(b);
+    });
+  }
+
+  function setLink(id, safe) {
+    var a = $(id);
+    a.hidden = !safe;
+    if (safe) a.setAttribute('href', safe.href); else a.removeAttribute('href');
+  }
+
+  function show(id, text) {
+    S.shown[id] = text;
+    $(id).textContent = text;
+  }
+
+  function renderHandoff() {
+    var h = RX.handoff(S.drug, S.reason, $('rx-doc-name').value);
+    setLink('rx-link-goodrx', h.goodRx);
+    setLink('rx-link-costplus', h.costPlus);
+    show('rx-script-pharm', h.pharm);
+    show('rx-script-doc', h.doc);
+    resetCopyButtons();
+  }
+
+  function resetCopyButtons() {
+    [].forEach.call(document.querySelectorAll('[data-rx-copy]'), function (b) {
+      if (b.hasAttribute('data-rx-label')) b.textContent = b.getAttribute('data-rx-label');
+    });
+    $('rx-copy-status').textContent = '';
+  }
+
+  function copyFrom(btn) {
+    var id = btn.getAttribute('data-rx-copy');
+    var text = S.shown[id];
+    if (!btn.hasAttribute('data-rx-label')) btn.setAttribute('data-rx-label', btn.textContent);
+    RX.copyText(text, navigator.clipboard).then(function (ok) {
+      if (ok) {
+        btn.textContent = 'Copied';
+        $('rx-copy-status').textContent = 'Copied to the clipboard.';
+        return;
+      }
+      var range = document.createRange();         // clipboard blocked: select the text so Ctrl+C / long-press works
+      range.selectNodeContents($(id));
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      $('rx-copy-status').textContent = 'Your browser blocked copying. The text is selected: press Ctrl+C (or long-press) to copy it.';
+    });
   }
 
   function renderSaving(m) {
@@ -217,6 +276,11 @@
     clearAll();
   }
 
+  $('rx-doc-name').addEventListener('input', function () { if (S.drug) renderHandoff(); });
+  [].forEach.call(document.querySelectorAll('[data-rx-copy]'), function (b) {
+    b.addEventListener('click', function () { copyFrom(b); });
+    b.addEventListener('blur', function () { if (b.hasAttribute('data-rx-label')) b.textContent = b.getAttribute('data-rx-label'); });
+  });
   $('rx-search').addEventListener('input', render);
   $('rx-clear').addEventListener('click', clearAll);
   $('rx-reset').addEventListener('click', resetAll);

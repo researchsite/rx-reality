@@ -272,6 +272,34 @@
       ' (' + v.genericPerUnit + ' vs ' + model.perUnit + '). Ask whether the prescription allows a generic.';
   }
 
+  // --- Handoff (T5) ----------------------------------------------------------------------------------------------------
+  var DOCTOR_NAME_MAX = 60;
+  var DEFAULT_REASON = 'prior-auth';
+  function reasonKey(reason) { return has(PLAYBOOKS, reason) ? reason : DEFAULT_REASON; }
+
+  // Outbound links and both scripts for the drug and the reason. A link that does not pass safeUrl is null (the page hides it).
+  // The doctor's name is cut to DOCTOR_NAME_MAX and cleaned; it only ever goes into the message text on this page.
+  function handoff(drug, reason, doctorName) {
+    var key = reasonKey(reason);
+    var name = clean(doctorName).slice(0, DOCTOR_NAME_MAX);
+    return {
+      reason: key,
+      goodRx: safeUrl(goodRxUrl(drug)),
+      costPlus: safeUrl(COST_PLUS_URL),
+      pharm: pharmacistScript(key, drug),
+      doc: doctorMessage(key, drug, name)
+    };
+  }
+
+  // Copy `text` with the browser clipboard: resolves true when copied, false when blocked or missing. It never rejects (the page
+  // shows a message instead). `clipboard` is passed in so the Node tests can fake a denied clipboard.
+  function copyText(text, clipboard) {
+    if (!clipboard || typeof clipboard.writeText !== 'function') return Promise.resolve(false);
+    try {
+      return Promise.resolve(clipboard.writeText(String(text))).then(function () { return true; }, function () { return false; });
+    } catch (e) { return Promise.resolve(false); }
+  }
+
   // A designed message for a file that did not load (S5): missing, invalid, offline or anything else.
   function describeLoadError(err, online) {
     var msg = clean(err && err.message);
@@ -291,7 +319,8 @@
     pharmacistScript: pharmacistScript, doctorMessage: doctorMessage,
     validateDrugs: validateDrugs, loadDrugs: loadDrugs,
     typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit,
-    cardModel: cardModel, describeLoadError: describeLoadError, formsView: formsView, savingLine: savingLine
+    cardModel: cardModel, describeLoadError: describeLoadError, formsView: formsView, savingLine: savingLine,
+    reasonKey: reasonKey, handoff: handoff, copyText: copyText, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = RX;

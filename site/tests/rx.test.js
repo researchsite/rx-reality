@@ -347,3 +347,57 @@ test('savingLine is null when there is no generic price, or it is equal to or hi
   assert.equal(RX.savingLine(RX.cardModel(Object.assign(plain('B2'), { t: 'B', gp: 2 }), 30)), null, 'higher');
   assert.equal(RX.savingLine(RX.cardModel(Object.assign(plain('B3'), { t: 'B', gp: 0 }), 30)), null, 'zero');
 });
+
+// ---- T5: links, scripts, copy -------------------------------------------------------------------------------------
+
+test('handoff: both links pass safeUrl and are https', () => {
+  const h = RX.handoff(byName('ELIQUIS 5 MG TABLET'), 'prior-auth', '');
+  assert.equal(h.goodRx.href, 'https://www.goodrx.com/eliquis');
+  assert.equal(h.costPlus.href, RX.COST_PLUS_URL);
+});
+
+test('handoff: the scripts name the drug exactly as the card does (rule 9) and follow the reason', () => {
+  const d = byName('ACYCLOVIR 5% OINTMENT');
+  const card = RX.cardModel(d, 15);
+  Object.keys(RX.PLAYBOOKS).forEach((r) => {
+    const h = RX.handoff(d, r, 'Lee');
+    assert.ok(h.pharm.length > 20 && h.reason === r);
+    assert.ok(h.doc.includes(card.name), r);
+    assert.ok(h.doc.includes('Dr. Lee'), r);
+  });
+  assert.notEqual(RX.handoff(d, 'prior-auth', '').doc, RX.handoff(d, 'high-copay', '').doc);
+});
+
+test('handoff: no doctor name falls back to [Name]; a very long or hostile name is cut and cleaned', () => {
+  const d = byName('LISINOPRIL 10 MG TABLET');
+  assert.ok(RX.handoff(d, 'prior-auth', '').doc.includes('Dr. [Name]'));
+  assert.ok(RX.handoff(d, 'prior-auth', '   ').doc.includes('Dr. [Name]'));
+  const long = RX.handoff(d, 'prior-auth', 'A'.repeat(500) + '‮').doc;
+  assert.ok(long.includes('A'.repeat(RX.DOCTOR_NAME_MAX)) && !long.includes('A'.repeat(RX.DOCTOR_NAME_MAX + 1)) && !long.includes('‮'));
+});
+
+test('handoff: switching drug never shows the previous drug (no stale text)', () => {
+  const a = RX.handoff(byName('ELIQUIS 5 MG TABLET'), 'daw-brand', 'Lee');
+  const b = RX.handoff(byName('LISINOPRIL 10 MG TABLET'), 'daw-brand', 'Lee');
+  assert.ok(a.doc.includes('ELIQUIS') && !b.doc.includes('ELIQUIS') && b.doc.includes('LISINOPRIL'));
+});
+
+test('handoff: an unknown reason falls back to prior authorization, including inherited names', () => {
+  ['', null, undefined, 'nope', 'constructor', '__proto__', ['prior-auth']].forEach((r) => assert.equal(RX.reasonKey(r), 'prior-auth'));
+  assert.equal(RX.reasonKey('daw-brand'), 'daw-brand');
+});
+
+test('handoff: a drug with unusual characters still gets a safe link', () => {
+  const h = RX.handoff(plain('%/"<>& BAD NAME'), 'prior-auth', '');
+  assert.ok(h.goodRx === null || /^https:\/\/www\.goodrx\.com\/[a-z0-9]*$/.test(h.goodRx.href));
+});
+
+test('copyText: copies exactly the text it is given; denied, missing and throwing clipboards give false, never an error', async () => {
+  let got = null;
+  assert.equal(await RX.copyText('hello', { writeText: (t) => { got = t; return Promise.resolve(); } }), true);
+  assert.equal(got, 'hello');
+  assert.equal(await RX.copyText('x', { writeText: () => Promise.reject(new Error('NotAllowedError')) }), false);
+  assert.equal(await RX.copyText('x', { writeText: () => { throw new Error('sync'); } }), false);
+  assert.equal(await RX.copyText('x', undefined), false);
+  assert.equal(await RX.copyText('x', {}), false);
+});
