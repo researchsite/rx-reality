@@ -83,6 +83,8 @@
     popFor = btn;
   }
 
+  function dropStalePop() { if (popFor && !document.body.contains(popFor)) closePop(); }
+
   document.addEventListener('click', function (e) {
     var btn = e.target.closest ? e.target.closest('[data-rx-term]') : null;
     if (btn) { openPop(btn); return; }
@@ -111,7 +113,7 @@
       b.tabIndex = on ? 0 : -1;
     });
     RX.TAB_IDS.forEach(function (t) { $('rx-panel-' + t).hidden = t !== id; });
-    if (fromUser && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search + RX.buildHash(id, /(^|[#&,;\/])demo($|[&,;\/])/i.test(location.hash)));
+    if (fromUser && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search + RX.buildHash(id, RX.parseMode('', location.hash).demo));
   }
 
   function applyAddress() {
@@ -131,7 +133,7 @@
       $('rx-tab-' + RX.TAB_IDS[j]).focus();
     });
   });
-  window.addEventListener('hashchange', applyAddress);
+  window.addEventListener('hashchange', function () { if (RX.isModeHash(location.hash)) applyAddress(); });
 
   // ---------------------------------------------------------------------------------------------------------------
   // Loading
@@ -327,6 +329,7 @@
     var range = 'Whole numbers, 1 to ' + RX.MAX_QTY.toLocaleString('en-US');
     if (hint) hint.textContent = typed && typed.value !== '' && Number(typed.value) !== m.qty ? 'Priced for ' + m.qty + '. ' + range : range;
     renderSaving(m);
+    dropStalePop();
   }
 
   function onReady() { checkAi(); checkScan(); }
@@ -505,8 +508,6 @@
 
   // ---------------------------------------------------------------------------------------------------------------
   // My list: several medicines priced together (in memory only)
-  function listNote(text) { $('rx-list-note').textContent = text; }
-
   function addToList(drug, qty) {
     var r = RX.listAdd(S.list, drug, qty);
     S.list = r.list;
@@ -514,7 +515,8 @@
     return r.result;
   }
 
-  function renderList() {
+  function renderList(focusRow) {
+    dropStalePop();
     var v = RX.listView(S.list);
     $('rx-list-count').textContent = String(v.count);
     var out = $('rx-list-out');
@@ -526,18 +528,18 @@
       out.appendChild(message('Your list is empty', 'Add a medicine with "Add to my list" on its price card, or scan a prescription and add everything it lists.'));
       return;
     }
-    v.rows.forEach(function (r) {
-      var qty = el('input', { type: 'number', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'aria-label': 'Quantity of ' + r.name + ' in ' + r.unitLabel });
+    v.rows.forEach(function (r, rowIndex) {
+      var qty = el('input', { type: 'number', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'data-list-row': String(rowIndex), 'aria-label': 'Quantity of ' + r.name + ' in ' + r.unitLabel });
       qty.value = String(r.qty);
       qty.addEventListener('change', function () {
         var n = RX.parseQty(qty.value);
         if (n !== null) S.list = RX.listSetQty(S.list, r.drug, n);
-        renderList();
+        renderList(rowIndex);                       // the row is redrawn: put the keyboard back where it was
       });
       var rm = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small', 'aria-label': 'Remove ' + r.name + ' from my list' }, 'Remove');
       rm.addEventListener('click', function () { S.list = RX.listRemove(S.list, r.drug); renderList(); });
       var open = el('button', { type: 'button', className: 'rw-rx-link-btn' }, 'See price and what to say');
-      open.addEventListener('click', function () { select(r.drug); setQty(r.qty); var box = $('rx-qty-custom'); if (box) box.value = String(S.qty); showTab('price', true); });
+      open.addEventListener('click', function () { showTab('price', true); select(r.drug); setQty(r.qty); var box = $('rx-qty-custom'); if (box) box.value = String(S.qty); });
       out.appendChild(el('div', { className: 'rw-rx-list-row' }, [
         el('div', {}, [el('div', { className: 'rw-rx-list-name' }, r.name), el('div', { className: 'rw-rx-qty-hint' }, r.perUnit), open]),
         el('label', {}, [el('span', { className: 'rw-rx-qty-hint' }, 'Quantity'), qty]),
@@ -554,6 +556,7 @@
     if (v.full) out.appendChild(el('p', { className: 'rw-rx-qty-hint' }, 'The list is full (' + RX.LIST_MAX + ' medicines). Remove one to add another.'));
     show('rx-list-text', RX.listText(v, S.data ? S.data.as_of : ''));
     resetCopyButtons();
+    if (focusRow !== undefined) { var again = out.querySelector('[data-list-row="' + focusRow + '"]'); if (again) again.focus(); }
   }
 
   $('rx-add-list').addEventListener('click', function () {
@@ -636,6 +639,7 @@
   }
 
   function goSearch(text) {
+    S.filters = { type: 'all', unit: 'all' };       // an old filter must not hide the medicine that was asked for
     $('rx-search').value = RX.scanWords(text.split(/\s+/)[0] || text);
     showTab('price', true);
     render();
@@ -702,6 +706,8 @@
     scanCtl = null;
   }
 
+  function scanClearKind(kind) { $(KINDS[kind].out).textContent = ''; }
+
   function scanClear() {
     scanCancel();
     $('rx-scan-out').textContent = '';
@@ -712,7 +718,7 @@
     var k = KINDS[kind];
     if (kind === 'rx' && !S.data) { say(kind, 'The price file is not loaded yet. Wait for it, or press Try again above.'); return; }
     scanCancel();
-    scanClear();
+    scanClearKind(kind);
     var token = scanGen.next();
     var ctl = scanCtl = new AbortController();
     var sample = source === 'sample';
@@ -745,9 +751,10 @@
     if (items.length > 1) {
       var addAll = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--primary' }, 'Add everything I can to my list');
       addAll.addEventListener('click', function () {
-        var added = 0, skipped = 0;
-        adders.forEach(function (add) { if (add()) added += 1; else skipped += 1; });
+        var added = 0, skipped = 0, full = 0;
+        adders.forEach(function (add) { var r = add(); if (r === 'ok') added += 1; else if (r === 'full') full += 1; else skipped += 1; });
         addAllNote.textContent = 'Added ' + added + (added === 1 ? ' medicine' : ' medicines') + ' to your list.' +
+          (full ? ' ' + full + ' did not fit: the list is full (' + RX.LIST_MAX + ' medicines).' : '') +
           (skipped ? ' ' + skipped + (skipped === 1 ? ' needs' : ' need') + ' a quantity from you or a matching medicine: open ' + (skipped === 1 ? 'it' : 'them') + ' below.' : '') + ' See the "My list" tab.';
       });
       out.insertBefore(addAll, out.children[demo ? 2 : 1]);
@@ -790,7 +797,7 @@
     actions.appendChild(open);
     card.appendChild(actions);
     card.appendChild(note);
-    adders.push(function () { var qq = q(); if (!qq.qty) return false; var r = addToList(chosen(), qq.qty); return r !== 'full'; });
+    adders.push(function () { var qq = q(); if (!qq.qty) return 'ask'; return addToList(chosen(), qq.qty) === 'full' ? 'full' : 'ok'; });
     return card;
   }
 

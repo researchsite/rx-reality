@@ -926,11 +926,14 @@ test('unitKind and scanQuantity: the number is used only when what it counts agr
   assert.equal(RX.unitKind('Grams'), 'gram');
   assert.equal(RX.unitKind('mL'), 'ml');
   assert.equal(RX.unitKind('tube'), 'package');
-  assert.equal(RX.unitKind('pen'), 'package');
+  assert.equal(RX.unitKind('pen'), 'device');
+  assert.equal(RX.unitKind('Inhaler'), 'device');
+  assert.equal(RX.unitKind('bottle'), 'package');
   const ea = byName('LISINOPRIL 10 MG TABLET'), gm = byName('ACYCLOVIR 5% OINTMENT'), ml = byName('OZEMPIC 0.25-0.5 MG/DOSE PEN');
   assert.deepEqual(RX.scanQuantity(ea, { quantity: 90, quantityUnit: 'tablets' }), { qty: 90, note: '' });
   assert.deepEqual(RX.scanQuantity(ea, { quantity: 90, quantityUnit: '' }), { qty: 90, note: '' });
   assert.equal(RX.scanQuantity(ea, { quantity: 1, quantityUnit: 'inhaler' }).qty, 1, 'one inhaler is priced per each');
+  ['bottle', 'boxes', 'tube', 'pack', 'mg', 'oz', 'bottles of 100'].forEach((u) => assert.equal(RX.scanQuantity(ea, { quantity: 2, quantityUnit: u }).qty, null, u + ' is not a number of tablets'));
   assert.equal(RX.scanQuantity(ea, { quantity: 30, quantityUnit: 'g' }).qty, null, 'grams for a tablet make no sense');
   assert.equal(RX.scanQuantity(gm, { quantity: 30, quantityUnit: 'g' }).qty, 30, '30 g of ointment is 30 grams');
   assert.equal(RX.scanQuantity(gm, { quantity: 1, quantityUnit: 'tube' }).qty, null, 'a tube is not 1 gram');
@@ -1005,4 +1008,9 @@ test('matchScan: "0.05 mg/day" finds the 0.05 MG patches (not the cream), but mg
   assert.deepEqual(m.matches.map((d) => d.n), ['ESTRADIOL 0.05 MG PATCH (1/WK)', 'ESTRADIOL 0.05 MG PATCH (2/WK)']);
   assert.equal(m.exact, true);
   assert.deepEqual(RX.matchScan([plain('XULANE 150-35 MCG/DAY PATCH')], { drug: 'Xulane', strength: '150-35 mcg/day', form: 'patch' }).matches.length, 1);
+});
+
+test('isModeHash: only an empty hash, a tab name or demo is about the page; skip links and anchors are not', () => {
+  ['', '#', '#demo', '#scan', '#list&demo', '#insurance,demo'].forEach((h) => assert.equal(RX.isModeHash(h), true, h));
+  ['#content', '#rw-footer', '#main', '#scanner', '#section-1', '#demos', null].forEach((h) => assert.equal(RX.isModeHash(h), h === null, String(h)));
 });

@@ -618,23 +618,25 @@
     });
   }
 
-  // What a prescription's quantity counts: a plain count (tablets, patches, units), grams, millilitres, or a package (tube, pen, bottle...).
+  // What a prescription's quantity counts: a plain count (tablets, patches, units), grams, millilitres, a device that is one piece (inhaler, pen, kit,
+  // vial, syringe), or any other package (bottle, box, tube, pack: how many pieces are in it is not known).
   function unitKind(text) {
     var t = clean(text).toLowerCase().replace(/\./g, '');
     if (!t) return 'count';
     if (/^(?:g|gm|gms|gram|grams)$/.test(t)) return 'gram';
     if (/^(?:ml|mls|milliliters?|millilitres?|cc)$/.test(t)) return 'ml';
     if (/^(?:tabs?|tablets?|caps?|capsules?|patch(?:es)?|each|ea|units?|pills?|counts?|ct|doses?|softgels?)$/.test(t)) return 'count';
+    if (/^(?:inhalers?|pens?|kits?|vials?|syringes?|cartridges?|pumps?)$/.test(t)) return 'device';
     return 'package';
   }
 
   // The quantity to price for a picked medicine, or null and a note telling the person what to set. The number is used only when what it
-  // counts agrees with how the medicine is priced (EA: a count or a package such as one inhaler; GM: grams; ML: millilitres).
+  // counts agrees with how the medicine is priced (EA: a count or one device such as an inhaler; GM: grams; ML: millilitres).
   // Otherwise "1 tube" would price 1 gram, and a wrong amount is a wrong price (rule 1).
   function scanQuantity(drug, scan) {
     if (scan.quantity === null || scan.quantity === undefined) return { qty: null, note: 'The prescription gave no quantity, so set it yourself.' };
     var kind = unitKind(scan.quantityUnit);
-    var fits = drug.u === 'EA' ? (kind === 'count' || kind === 'package') : drug.u === 'GM' ? kind === 'gram' : kind === 'ml';
+    var fits = drug.u === 'EA' ? (kind === 'count' || kind === 'device') : drug.u === 'GM' ? kind === 'gram' : kind === 'ml';
     if (fits) return { qty: scan.quantity, note: '' };
     var per = drug.u === 'EA' ? 'tablet, capsule or unit' : drug.u === 'GM' ? 'gram' : 'millilitre';
     var said = scan.quantity + (clean(scan.quantityUnit) ? ' ' + clean(scan.quantityUnit) : '');
@@ -711,6 +713,16 @@
     return { demo: demo, tab: tab };
   }
 
+  // Is this hash one of ours (empty, a tab name or demo)? Other hashes (#content, a skip link) must not reset the page.
+  function isModeHash(hash) {
+    var h = String(hash || '').replace(/^#/, '');
+    if (!h) return true;
+    return h.split(/[&,;\/]+/).some(function (token) {
+      var t = token.trim().toLowerCase();
+      return t === 'demo' || TAB_IDS.indexOf(t) !== -1;
+    });
+  }
+
   function buildHash(tab, demo) {
     var parts = [];
     if (TAB_IDS.indexOf(tab) > 0) parts.push(tab);
@@ -784,7 +796,7 @@
     costPlusTerm: costPlusTerm, DENIALS: DENIALS, DENIAL_EXAMPLES: DENIAL_EXAMPLES, explainDenial: explainDenial,
     scanQuantity: scanQuantity, unitKind: unitKind, SCAN_SCHEMA: SCAN_SCHEMA, SCAN_ITEMS_MAX: SCAN_ITEMS_MAX,
     DENIAL_SCAN_SCHEMA: DENIAL_SCAN_SCHEMA, SAMPLE_REJECTIONS: SAMPLE_REJECTIONS, denialScanPrompt: denialScanPrompt, parseDenialScan: parseDenialScan,
-    GLOSSARY: GLOSSARY, termHelp: termHelp, TAB_IDS: TAB_IDS, parseMode: parseMode, buildHash: buildHash,
+    GLOSSARY: GLOSSARY, termHelp: termHelp, TAB_IDS: TAB_IDS, parseMode: parseMode, isModeHash: isModeHash, buildHash: buildHash,
     LIST_MAX: LIST_MAX, listAdd: listAdd, listRemove: listRemove, listSetQty: listSetQty, listView: listView, listText: listText, SAMPLE_SCAN: SAMPLE_SCAN, scanPrompt: scanPrompt, parseScan: parseScan, matchScan: matchScan, scanWords: scanWords,
     reasonKey: reasonKey, handoff: handoff, copyText: copyText,
     cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fillDoctorName: fillDoctorName, describeAiError: describeAiError, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
