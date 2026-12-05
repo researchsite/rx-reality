@@ -3,19 +3,25 @@
   <rect x="20" y="20" width="760" height="960" fill="none" stroke="#444444" stroke-width="3"/>
   <rect x="20" y="20" width="760" height="64" fill="#e8e8e8"/>
   <text x="400" y="62" font-size="28" font-weight="bold" text-anchor="middle" fill="#222222">SAMPLE PRESCRIPTION - NOT REAL - DEMO ONLY</text>
-  <text x="50" y="140" font-size="30" font-weight="bold" fill="#111111">Sample Family Clinic</text>
-  <text x="50" y="176" font-size="22" fill="#333333">1 Example Street, Anytown, ST 00000</text>
-  <text x="50" y="206" font-size="22" fill="#333333">Dr. Alex Example, MD</text>
-  <line x1="50" y1="236" x2="750" y2="236" stroke="#444444" stroke-width="2"/>
-  <text x="50" y="282" font-size="24" fill="#111111">Patient: Sample Patient</text>
-  <text x="50" y="320" font-size="24" fill="#111111">Date of birth: 01/01/1970</text>
-  <text x="50" y="358" font-size="24" fill="#111111">Date: 12/01/2026</text>
-  <text x="50" y="460" font-size="80" font-style="italic" font-weight="bold" fill="#111111">Rx</text>
-  <text x="50" y="540" font-size="36" font-weight="bold" fill="#111111">Atorvastatin Calcium 20 mg tablet</text>
-  <text x="50" y="600" font-size="28" fill="#111111">Sig: Take 1 tablet by mouth once daily</text>
-  <text x="50" y="660" font-size="28" fill="#111111">Disp: #90 (ninety)      Days supply: 90</text>
-  <text x="50" y="720" font-size="28" fill="#111111">Refills: 3</text>
-  <text x="50" y="780" font-size="24" fill="#111111">Substitution permitted</text>
+  <text x="50" y="130" font-size="30" font-weight="bold" fill="#111111">Sample Family Clinic</text>
+  <text x="50" y="162" font-size="20" fill="#333333">1 Example Street, Anytown, ST 00000  -  Dr. Alex Example, MD</text>
+  <text x="50" y="200" font-size="22" fill="#111111">Patient: Sample Patient     Date: 12/01/2026</text>
+  <line x1="50" y1="220" x2="750" y2="220" stroke="#444444" stroke-width="2"/>
+  <text x="50" y="290" font-size="64" font-style="italic" font-weight="bold" fill="#111111">Rx</text>
+
+  <text x="130" y="290" font-size="30" font-weight="bold" fill="#111111">1. Atorvastatin Calcium 20 mg tablet</text>
+  <text x="130" y="326" font-size="24" fill="#111111">Sig: Take 1 tablet by mouth once daily</text>
+  <text x="130" y="360" font-size="24" fill="#111111">Disp: #90 (ninety)   Days supply: 90   Refills: 3</text>
+
+  <text x="130" y="450" font-size="30" font-weight="bold" fill="#111111">2. Lisinopril 10 mg tablet</text>
+  <text x="130" y="486" font-size="24" fill="#111111">Sig: Take 1 tablet by mouth once daily</text>
+  <text x="130" y="520" font-size="24" fill="#111111">Disp: #30 (thirty)   Days supply: 30   Refills: 5</text>
+
+  <text x="130" y="610" font-size="30" font-weight="bold" fill="#111111">3. Acyclovir 5% ointment</text>
+  <text x="130" y="646" font-size="24" fill="#111111">Sig: Apply to the sore 5 times daily</text>
+  <text x="130" y="680" font-size="24" fill="#111111">Disp: 30 g tube   Refills: 0</text>
+
+  <text x="50" y="780" font-size="22" fill="#111111">Substitution permitted</text>
   <line x1="420" y1="900" x2="750" y2="900" stroke="#444444" stroke-width="2"/>
   <text x="420" y="930" font-size="20" fill="#555555">Prescriber signature (sample)</text>
 </svg>

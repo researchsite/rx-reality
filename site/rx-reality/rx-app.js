@@ -1,6 +1,6 @@
 /* RxReality page controller: wires the DOM to the tested helpers in rx.js. No price, ranking or script text is worked out here:
    it asks RX (rules 1, 9 and 10). Every string that comes from the data file or from a person is written with textContent / RX.el
-   (rule 5). Nothing a person types is stored or sent (rule 6). */
+   (rule 5). Nothing a person types or scans is stored or sent (rule 6). */
 (function () {
   'use strict';
   var RX = window.RX;
@@ -12,12 +12,16 @@
   }
   var el = RX.el;
   function $(id) { return document.getElementById(id); }
+  function all(sel) { return [].slice.call(document.querySelectorAll(sel)); }
 
   var S = {
     data: null,                       // the validated drugs.json
+    tab: 'price',
+    demo: false,
     filters: { type: 'all', unit: 'all' },
     drug: null,                       // the selected row of S.data.drugs
     qty: 0,
+    list: [],                         // My list: [{drug, qty}], in memory only
     reason: RX.DEFAULT_REASON,
     aiRaw: '',                        // the model's answer with [NAME] still in it, so the doctor's name can change after
     shown: {}                         // what is on screen per text box: Copy reads THIS, not a second copy (rule 9)
@@ -35,6 +39,99 @@
   var SCAN_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'image' }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
   var MAX_PHOTO_BYTES = 10 * 1024 * 1024;
   var AI_OPTS = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
+
+  // The two things a photo can be read for. Each has its own prompt, schema, checker, sample answer, sample picture and result list.
+  var KINDS = {
+    rx: { out: 'rx-scan-out', prompt: RX.scanPrompt, schema: RX.SCAN_SCHEMA, parse: RX.parseScan, sample: RX.SAMPLE_SCAN, samplePath: function () { return RX.paths.sample; }, what: 'prescription' },
+    deny: { out: 'rx-deny-scan-out', prompt: RX.denialScanPrompt, schema: RX.DENIAL_SCAN_SCHEMA, parse: RX.parseDenialScan, sample: RX.SAMPLE_REJECTIONS, samplePath: function () { return RX.paths.sampleRejection; }, what: 'rejection notice' }
+  };
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Plain-English term help: every "i" icon opens one small note (RX.GLOSSARY), closed again by Escape or a click elsewhere
+  function termButton(key, withLabel) {
+    var t = RX.termHelp(key);
+    if (!t) return document.createTextNode('');
+    if (!withLabel) return el('button', { type: 'button', className: 'rw-rx-info', 'data-rx-term': key, 'aria-label': 'What is ' + t.label + '?', 'aria-expanded': 'false' }, 'i');
+    return el('button', { type: 'button', className: 'rw-rx-term-chip', 'data-rx-term': key, 'aria-label': 'What is ' + t.label + '?', 'aria-expanded': 'false' },
+      [t.label, el('span', { className: 'rw-rx-info-dot', 'aria-hidden': 'true' }, 'i')]);
+  }
+
+  var popFor = null;
+  function closePop() {
+    var pop = $('rx-term-pop');
+    pop.hidden = true;
+    if (popFor) { popFor.setAttribute('aria-expanded', 'false'); popFor.removeAttribute('aria-describedby'); }
+    popFor = null;
+  }
+
+  function openPop(btn) {
+    var t = RX.termHelp(btn.getAttribute('data-rx-term'));
+    if (!t) return;
+    if (popFor === btn) { closePop(); return; }
+    closePop();
+    var pop = $('rx-term-pop');
+    pop.textContent = '';
+    pop.appendChild(el('strong', {}, t.label));
+    pop.appendChild(document.createTextNode(t.plain));
+    pop.hidden = false;
+    var wrap = $('content').getBoundingClientRect(), r = btn.getBoundingClientRect();
+    var left = Math.max(0, Math.min(r.left - wrap.left, wrap.width - pop.offsetWidth));
+    pop.style.left = left + 'px';
+    pop.style.top = (r.bottom - wrap.top + 6) + 'px';
+    btn.setAttribute('aria-expanded', 'true');
+    btn.setAttribute('aria-describedby', 'rx-term-pop');
+    popFor = btn;
+  }
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('[data-rx-term]') : null;
+    if (btn) { openPop(btn); return; }
+    if (popFor && !(e.target.closest && e.target.closest('#rx-term-pop'))) closePop();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && popFor) { var b = popFor; closePop(); b.focus(); } });
+  all('[data-rx-term]').forEach(function (b) {                       // static icons in index.html: add their accessible name
+    var t = RX.termHelp(b.getAttribute('data-rx-term'));
+    if (t) { b.setAttribute('aria-label', 'What is ' + t.label + '?'); b.setAttribute('aria-expanded', 'false'); }
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Tabs and demo mode (from the address: ?demo, #demo, #scan, #insurance&demo ...)
+  function applyDemo(on) {
+    S.demo = on;
+    all('[data-rx-demo]').forEach(function (n) { n.hidden = !on; });
+  }
+
+  function showTab(id, fromUser) {
+    if (RX.TAB_IDS.indexOf(id) === -1) id = 'price';
+    S.tab = id;
+    closePop();
+    all('[data-rx-tab]').forEach(function (b) {
+      var on = b.getAttribute('data-rx-tab') === id;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+    });
+    RX.TAB_IDS.forEach(function (t) { $('rx-panel-' + t).hidden = t !== id; });
+    if (fromUser && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search + RX.buildHash(id, /(^|[#&,;\/])demo($|[&,;\/])/i.test(location.hash)));
+  }
+
+  function applyAddress() {
+    var mode = RX.parseMode(location.search, location.hash);
+    applyDemo(mode.demo);
+    showTab(mode.tab, false);
+  }
+
+  all('[data-rx-tab]').forEach(function (b) {
+    b.addEventListener('click', function () { showTab(b.getAttribute('data-rx-tab'), true); });
+    b.addEventListener('keydown', function (e) {
+      var i = RX.TAB_IDS.indexOf(S.tab), n = RX.TAB_IDS.length;
+      var j = e.key === 'ArrowRight' ? (i + 1) % n : e.key === 'ArrowLeft' ? (i + n - 1) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+      if (j === -1) return;
+      e.preventDefault();
+      showTab(RX.TAB_IDS[j], true);
+      $('rx-tab-' + RX.TAB_IDS[j]).focus();
+    });
+  });
+  window.addEventListener('hashchange', applyAddress);
 
   // ---------------------------------------------------------------------------------------------------------------
   // Loading
@@ -63,6 +160,8 @@
   function ready(data) {
     aiReset();                                    // an old model call must not draw over the new file
     scanClear();                                  // and neither may an old scan, whose pick buttons hold rows of the old file
+    S.list = [];                                  // list rows hold rows of the old file too
+    renderList();
     S.data = data;
     S.drug = null;                                // a selection of the old file must not outlive it
     $('rx-detail').hidden = true;
@@ -90,19 +189,19 @@
   }
 
   function renderFilters(v) {
-    [].forEach.call(document.querySelectorAll('[data-rx-type]'), function (b) {
+    all('[data-rx-type]').forEach(function (b) {
       var on = b.getAttribute('data-rx-type') === S.filters.type;
       b.classList.toggle('is-active', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
-    [].forEach.call(document.querySelectorAll('[data-rx-unit]'), function (b) {
+    all('[data-rx-unit]').forEach(function (b) {
       var on = b.getAttribute('data-rx-unit') === S.filters.unit;
       b.classList.toggle('is-active', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
-    [].forEach.call(document.querySelectorAll('[data-rx-count]'), function (n) { n.textContent = String(v.counts.type[n.getAttribute('data-rx-count')]); });
-    [].forEach.call(document.querySelectorAll('[data-rx-ucount]'), function (n) { n.textContent = String(v.counts.unit[n.getAttribute('data-rx-ucount')]); });
-    [].forEach.call(document.querySelectorAll('[data-rx-q]'), function (c) {
+    all('[data-rx-count]').forEach(function (n) { n.textContent = String(v.counts.type[n.getAttribute('data-rx-count')]); });
+    all('[data-rx-ucount]').forEach(function (n) { n.textContent = String(v.counts.unit[n.getAttribute('data-rx-ucount')]); });
+    all('[data-rx-q]').forEach(function (c) {
       c.classList.toggle('is-active', query().trim().toLowerCase() === c.getAttribute('data-rx-q').toLowerCase());
     });
   }
@@ -118,7 +217,7 @@
     grid.textContent = '';
     if (!query().trim()) {
       $('rx-summary').textContent = '';
-      grid.appendChild(message('Search a medicine', 'Type a name above, or use one of the quick tries. The file covers ' + S.data.count.toLocaleString('en-US') + ' medicines sold at US retail pharmacies.'));
+      grid.appendChild(message('Search a medicine', 'Type its name above. The file covers ' + S.data.count.toLocaleString('en-US') + ' medicines sold at US retail pharmacies. Have a prescription in your hand? Use "Scan a prescription" instead.'));
       return;
     }
     if (!v.matches) {
@@ -160,6 +259,7 @@
     S.drug = d;
     $('rx-detail').hidden = false;
     $('rx-hint').hidden = true;
+    $('rx-add-note').textContent = '';
     renderQtyControls();
     updateCard();
     onSelect();
@@ -206,27 +306,31 @@
     updateCard();
   }
 
+  var KIND_TERM = { G: 'generic', B: 'brand', 'B-ANDA': 'brand-generic', 'B-BIO': 'biologic' };
+  var UNIT_TERM = { EA: 'unit-ea', GM: 'unit-gm', ML: 'unit-ml' };
+
   function updateCard() {
     var m = RX.cardModel(S.drug, S.qty, S.data.as_of);
     $('rx-sel-name').textContent = m.name;
-    $('rx-sel-meta').textContent = m.perUnit + ' · ' + (m.otc ? 'over the counter' : 'prescription') + ' · priced per ' + m.unit;
+    $('rx-sel-meta').textContent = m.perUnit + ' · priced per ' + m.unit;
+    var info = $('rx-sel-info');
+    info.textContent = '';
+    [KIND_TERM[m.kind], UNIT_TERM[m.unit], m.otc ? 'otc' : 'rx'].forEach(function (k) { if (k) info.appendChild(termButton(k, true)); });
     $('rx-sel-kind').textContent = m.kindLabel;
     $('rx-val-wholesale').textContent = m.wholesale;
     $('rx-note-wholesale').textContent = m.qty + ' ' + m.unitLabel + ' × ' + m.perUnit + '. ' + m.asOfNote;
     $('rx-val-cash').textContent = m.fairCash;
     $('rx-callout').textContent = 'The fair cash target is a negotiating anchor, not a quote: your pharmacy sets its own price, and NADAC is an average of what pharmacies pay.';
-    [].forEach.call($('rx-qty').querySelectorAll('.rw-rx-qty-btn'), function (b) { b.classList.toggle('is-active', Number(b.getAttribute('data-qty')) === m.qty); });
+    all('#rx-qty .rw-rx-qty-btn').forEach(function (b) { b.classList.toggle('is-active', Number(b.getAttribute('data-qty')) === m.qty); });
     var hint = $('rx-qty-hint');
     var typed = $('rx-qty-custom');
     var range = 'Whole numbers, 1 to ' + RX.MAX_QTY.toLocaleString('en-US');
     if (hint) hint.textContent = typed && typed.value !== '' && Number(typed.value) !== m.qty ? 'Priced for ' + m.qty + '. ' + range : range;
-    onCard(m);
+    renderSaving(m);
   }
 
-  // Hooks the later tickets fill in (other forms, scripts, links, on-device AI).
   function onReady() { checkAi(); checkScan(); }
   function onSelect() { denyNotes.forEach(function (n) { n.textContent = ''; }); denyNotes = []; aiReset(); renderForms(); renderTabs(); renderHandoff(); }
-  function onCard(m) { renderSaving(m); }
 
   // Other forms of the same medicine (T4): each in its own unit; picking one selects it and keeps a sensible quantity.
   function renderForms() {
@@ -293,28 +397,32 @@
   }
 
   function resetCopyButtons() {
-    [].forEach.call(document.querySelectorAll('[data-rx-copy]'), function (b) {
+    all('[data-rx-copy]').forEach(function (b) {
       if (b.hasAttribute('data-rx-label')) b.textContent = b.getAttribute('data-rx-label');
     });
     $('rx-copy-status').textContent = '';
+    $('rx-list-note').textContent = '';
   }
 
   function copyFrom(btn) {
     var id = btn.getAttribute('data-rx-copy');
     var text = S.shown[id];
+    var status = id === 'rx-list-text' ? $('rx-list-note') : $('rx-copy-status');
     if (!btn.hasAttribute('data-rx-label')) btn.setAttribute('data-rx-label', btn.textContent);
     RX.copyText(text, navigator.clipboard).then(function (ok) {
       if (ok) {
         btn.textContent = 'Copied';
-        $('rx-copy-status').textContent = 'Copied to the clipboard.';
+        status.textContent = 'Copied to the clipboard.';
         return;
       }
-      var range = document.createRange();         // clipboard blocked: select the text so Ctrl+C / long-press works
-      range.selectNodeContents($(id));
+      var node = $(id);
+      node.hidden = false;                          // clipboard blocked: show the text, select it, so Ctrl+C / long-press works
+      var range = document.createRange();
+      range.selectNodeContents(node);
       var sel = window.getSelection();
       sel.removeAllRanges();
       sel.addRange(range);
-      $('rx-copy-status').textContent = 'Your browser blocked copying. The text is selected: press Ctrl+C (or long-press) to copy it.';
+      status.textContent = 'Your browser blocked copying. The text is selected: press Ctrl+C (or long-press) to copy it.';
     });
   }
 
@@ -396,20 +504,78 @@
   }
 
   // ---------------------------------------------------------------------------------------------------------------
-  // Insurance said no: plain English (a fixed table in RX.DENIALS, no AI)
-  function renderDenial() {
-    var out = $('rx-deny-out');
-    var r = RX.explainDenial($('rx-deny-text').value);
+  // My list: several medicines priced together (in memory only)
+  function listNote(text) { $('rx-list-note').textContent = text; }
+
+  function addToList(drug, qty) {
+    var r = RX.listAdd(S.list, drug, qty);
+    S.list = r.list;
+    renderList();
+    return r.result;
+  }
+
+  function renderList() {
+    var v = RX.listView(S.list);
+    $('rx-list-count').textContent = String(v.count);
+    var out = $('rx-list-out');
     out.textContent = '';
-    denyNotes = [];                    // the cards are rebuilt, so their old notes are gone
-    if (r.empty) return;
+    $('rx-list-actions').hidden = !v.count;
+    if (!v.count) {
+      delete S.shown['rx-list-text'];
+      $('rx-list-text').hidden = true;
+      out.appendChild(message('Your list is empty', 'Add a medicine with "Add to my list" on its price card, or scan a prescription and add everything it lists.'));
+      return;
+    }
+    v.rows.forEach(function (r) {
+      var qty = el('input', { type: 'number', className: 'rw-rx-qty-num', min: '1', max: String(RX.MAX_QTY), step: '1', inputmode: 'numeric', 'data-clarity-mask': 'True', 'aria-label': 'Quantity of ' + r.name + ' in ' + r.unitLabel });
+      qty.value = String(r.qty);
+      qty.addEventListener('change', function () {
+        var n = RX.parseQty(qty.value);
+        if (n !== null) S.list = RX.listSetQty(S.list, r.drug, n);
+        renderList();
+      });
+      var rm = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small', 'aria-label': 'Remove ' + r.name + ' from my list' }, 'Remove');
+      rm.addEventListener('click', function () { S.list = RX.listRemove(S.list, r.drug); renderList(); });
+      var open = el('button', { type: 'button', className: 'rw-rx-link-btn' }, 'See price and what to say');
+      open.addEventListener('click', function () { select(r.drug); setQty(r.qty); var box = $('rx-qty-custom'); if (box) box.value = String(S.qty); showTab('price', true); });
+      out.appendChild(el('div', { className: 'rw-rx-list-row' }, [
+        el('div', {}, [el('div', { className: 'rw-rx-list-name' }, r.name), el('div', { className: 'rw-rx-qty-hint' }, r.perUnit), open]),
+        el('label', {}, [el('span', { className: 'rw-rx-qty-hint' }, 'Quantity'), qty]),
+        el('div', { className: 'rw-rx-list-money' }, [el('div', { className: 'rw-rx-qty-hint' }, 'Wholesale'), r.wholesale]),
+        el('div', { className: 'rw-rx-list-money' }, [el('div', { className: 'rw-rx-qty-hint' }, 'Fair cash'), r.fairCash]),
+        rm
+      ]));
+    });
+    out.appendChild(el('div', { className: 'rw-rx-list-total' }, [
+      el('div', { className: 'rw-rx-cell' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Total the pharmacy pays ', termButton('wholesale')]), el('div', { className: 'rw-rx-cell-val' }, v.wholesale)]),
+      el('div', { className: 'rw-rx-cell is-main' }, [el('div', { className: 'rw-rx-cell-lbl' }, ['Total fair cash target ', termButton('fair-cash')]), el('div', { className: 'rw-rx-cell-val' }, v.fairCash),
+        el('div', { className: 'rw-rx-cell-note' }, 'Each medicine includes its own $6 dispensing fee.')])
+    ]));
+    if (v.full) out.appendChild(el('p', { className: 'rw-rx-qty-hint' }, 'The list is full (' + RX.LIST_MAX + ' medicines). Remove one to add another.'));
+    show('rx-list-text', RX.listText(v, S.data ? S.data.as_of : ''));
+    resetCopyButtons();
+  }
+
+  $('rx-add-list').addEventListener('click', function () {
+    if (!S.drug) return;
+    var result = addToList(S.drug, S.qty);
+    $('rx-add-note').textContent = result === 'full' ? 'Your list is full (' + RX.LIST_MAX + ' medicines). Remove one first.'
+      : (result === 'updated' ? 'Updated the quantity on your list.' : 'Added to your list.') + ' It now has ' + S.list.length + (S.list.length === 1 ? ' medicine.' : ' medicines.') + ' See the "My list" tab.';
+  });
+  $('rx-list-clear').addEventListener('click', function () { S.list = []; renderList(); });
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Insurance said no: plain English (a fixed table in RX.DENIALS, no AI)
+  function denialCards(out, r) {
     if (!r.matches.length) {
       out.appendChild(message('We do not recognise that message', 'Ask the pharmacist: "What exactly did the plan say, and what reject code did it return?" Then paste the code or the words here.'));
       return;
     }
     r.matches.forEach(function (m) {
+      var title = el('h3', {}, m.title);
+      if (m.term) title.appendChild(termButton(m.term));
       var card = el('div', { className: 'rw-rx-deny-card' }, [
-        el('h3', {}, m.title),
+        title,
         el('p', {}, m.plain),
         el('div', { className: 'rw-rx-deny-lbl' }, 'What to ask'),
         el('ul', {}, m.ask.map(function (a) { return el('li', {}, a); }))
@@ -418,8 +584,14 @@
         var note = el('p', { className: 'rw-rx-qty-hint' }, '');
         var b = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'Show the script for this');
         b.addEventListener('click', function () {
-          if (!S.drug) { S.reason = m.reason; note.textContent = 'Pick a medicine below first. The script will use this reason.'; denyNotes.push(note); $('rx-search').focus(); return; }
+          if (!S.drug) {
+            S.reason = m.reason;
+            note.textContent = 'Pick a medicine first (on the "Price a medicine" tab). The script will use this reason.';
+            denyNotes.push(note);
+            return;
+          }
           setReason(m.reason);
+          showTab('price', true);
           $('rx-tabs').scrollIntoView({ block: 'center' });
         });
         card.appendChild(b);
@@ -429,10 +601,51 @@
     });
   }
 
+  function renderDenial() {
+    var out = $('rx-deny-out');
+    var r = RX.explainDenial($('rx-deny-text').value);
+    out.textContent = '';
+    denyNotes = [];                    // the cards are rebuilt, so their old notes are gone
+    if (r.empty) return;
+    denialCards(out, r);
+  }
+
+  // One group per rejected medicine found on a notice: the medicine, what the notice said, and the explanation of it.
+  function renderDenialItems(items, demo) {
+    var out = $('rx-deny-scan-out');
+    out.textContent = '';
+    denyNotes = [];
+    out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '),
+      items.length + (items.length === 1 ? ' rejected medicine.' : ' rejected medicines.')]));
+    if (demo) out.appendChild(el('p', { className: 'rw-rx-muted' }, 'The on-device model is not available in this browser, so this is the answer printed on the sample, not read by AI.'));
+    items.forEach(function (it, i) {
+      var group = el('div', { className: 'rw-rx-item' }, [
+        el('h3', {}, (i + 1) + '. ' + (it.medicine || 'Rejected claim')),
+        el('p', { className: 'rw-rx-item-said' }, 'The notice says: "' + it.message + '"')
+      ]);
+      if (it.medicine) {
+        var find = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'Look this medicine up');
+        find.addEventListener('click', function () { goSearch(it.medicine); });
+        group.appendChild(find);
+      }
+      var cards = el('div', { className: 'rw-rx-deny-out' });
+      denialCards(cards, RX.explainDenial(it.message));
+      group.appendChild(cards);
+      out.appendChild(group);
+    });
+  }
+
+  function goSearch(text) {
+    $('rx-search').value = RX.scanWords(text.split(/\s+/)[0] || text);
+    showTab('price', true);
+    render();
+    $('rx-search').focus();
+  }
+
   // ---------------------------------------------------------------------------------------------------------------
-  // Scan a prescription (rule 7: on-device model, photo never leaves the device, the person confirms)
-  function scanSay(text) {
-    var out = $('rx-scan-out');
+  // Scan a photo (rule 7: on-device model, photo never leaves the device, the person confirms what was read)
+  function say(kind, text) {
+    var out = $(KINDS[kind].out);
     out.textContent = '';
     out.appendChild(el('p', {}, text));
   }
@@ -440,23 +653,24 @@
   function checkScan() {
     var LM = window.LanguageModel;
     var tag = $('rx-scan-status');
-    if (!LM || typeof LM.availability !== 'function') { tag.textContent = 'Scan: needs Chrome with built-in AI (the sample still works)'; return; }
+    var no = 'Scanning needs Chrome with built-in AI. You can type instead.';
+    if (!LM || typeof LM.availability !== 'function') { tag.textContent = no; return; }
     LM.availability(SCAN_OPTS).then(function (a) {
       var text = { available: 'ready, off until you ask', downloadable: 'needs a one-time download', downloading: 'downloading' }[a];
       scanReady = !!text;
-      tag.textContent = text ? 'Scan: ' + text : 'Scan: not available on this device (the sample still works)';
-    }).catch(function () { tag.textContent = 'Scan: not available on this device (the sample still works)'; });
+      tag.textContent = text ? 'Scanning: ' + text : no;
+    }).catch(function () { tag.textContent = no; });
   }
 
   function fileError(text) { var e = new Error(text); e.name = 'ScanFileError'; return e; }
 
   function fileBitmap(file) {
-    if (!file || !/^image\//.test(file.type)) return Promise.reject(fileError('That file is not a picture. Choose a photo of the prescription.'));
+    if (!file || !/^image\//.test(file.type)) return Promise.reject(fileError('That file is not a picture. Choose a photo.'));
     if (file.size > MAX_PHOTO_BYTES) return Promise.reject(fileError('That photo is larger than 10 MB. Choose a smaller one.'));
     return createImageBitmap(file).catch(function () { throw fileError('That picture format cannot be read. Try a JPG or PNG.'); });
   }
 
-  function sampleBitmap() {
+  function sampleBitmap(path) {
     return new Promise(function (resolve, reject) {
       var img = new Image();
       img.onload = function () {
@@ -467,14 +681,15 @@
         createImageBitmap(canvas).then(resolve, reject);
       };
       img.onerror = function () { reject(fileError('The sample picture could not be loaded.')); };
-      img.src = RX.paths.sample;
+      img.src = path;
     });
   }
 
-  function readWithModel(bitmap, ctl) {
-    var content = [{ type: 'text', value: RX.scanPrompt() }, { type: 'image', value: bitmap }];
+  function readWithModel(kind, bitmap, ctl) {
+    var k = KINDS[kind];
+    var content = [{ type: 'text', value: k.prompt() }, { type: 'image', value: bitmap }];
     return window.LanguageModel.create({ expectedInputs: SCAN_OPTS.expectedInputs, expectedOutputs: SCAN_OPTS.expectedOutputs, signal: ctl.signal }).then(function (session) {
-      return session.prompt([{ role: 'user', content: content }], { responseConstraint: RX.SCAN_SCHEMA, signal: ctl.signal }).then(
+      return session.prompt([{ role: 'user', content: content }], { responseConstraint: k.schema, signal: ctl.signal }).then(
         function (reply) { session.destroy(); return reply; },
         function (e) { session.destroy(); throw e; }
       );
@@ -490,55 +705,98 @@
   function scanClear() {
     scanCancel();
     $('rx-scan-out').textContent = '';
+    $('rx-deny-scan-out').textContent = '';
   }
 
-  function runScan(source) {
-    if (!S.data) { scanSay('The price file is not loaded yet. Wait for it, or press Try again above.'); return; }
+  function runScan(kind, source) {
+    var k = KINDS[kind];
+    if (kind === 'rx' && !S.data) { say(kind, 'The price file is not loaded yet. Wait for it, or press Try again above.'); return; }
     scanCancel();
+    scanClear();
     var token = scanGen.next();
     var ctl = scanCtl = new AbortController();
     var sample = source === 'sample';
-    scanSay(sample && !scanReady ? 'Loading the sample prescription.' : 'Reading the prescription on this device. The first use may download the model.');
-    (sample ? sampleBitmap() : fileBitmap(source)).then(function (bitmap) {
-      if (sample && !scanReady) { bitmap.close(); return { demo: true, raw: RX.SAMPLE_SCAN }; }
-      return readWithModel(bitmap, ctl).then(function (raw) { return { demo: false, raw: raw }; });
+    say(kind, sample && !scanReady ? 'Loading the sample.' : 'Reading the ' + k.what + ' on this device. The first use may download the model.');
+    (sample ? sampleBitmap(k.samplePath()) : fileBitmap(source)).then(function (bitmap) {
+      if (sample && !scanReady) { bitmap.close(); return { demo: true, raw: k.sample }; }
+      return readWithModel(kind, bitmap, ctl).then(function (raw) { return { demo: false, raw: raw }; });
     }).then(function (r) {
       if (!scanGen.current(token)) return;
-      var parsed = RX.parseScan(r.raw);
-      if (!parsed.ok) { scanSay(parsed.why + ' Try a clearer, straight-on photo, or type the medicine in the search box.'); return; }
-      renderScan(parsed.scan, r.demo);
+      var parsed = k.parse(r.raw);
+      if (!parsed.ok) { say(kind, parsed.why + ' Try a clearer, straight-on photo, or type it instead.'); return; }
+      if (kind === 'rx') renderScanItems(parsed.items, r.demo); else renderDenialItems(parsed.items, r.demo);
     }).catch(function (e) {
       if (!scanGen.current(token) || (e && e.name === 'AbortError')) return;
-      var why = e && e.name === 'ScanFileError' ? e.message : e && e.name === 'NotAllowedError' ? 'Chrome needs a fresh click to start the model. Press "Scan my prescription" again.' : RX.describeAiError(e);
-      scanSay(why + ' You can still type the medicine in the search box.');
+      var why = e && e.name === 'ScanFileError' ? e.message : e && e.name === 'NotAllowedError' ? 'Chrome needs a fresh click to start the model. Press the scan button again.' : RX.describeAiError(e);
+      say(kind, why + ' You can still type it instead.');
     });
   }
 
-  function renderScan(scan, demo) {
+  // One card per medicine on the prescription: what was read, a list of matching medicines to choose from, and what to do with it.
+  function renderScanItems(items, demo) {
     var out = $('rx-scan-out');
-    var m = RX.matchScan(S.data.drugs, scan);
-    var said = [[scan.drug, scan.strength, scan.form].filter(Boolean).join(' '), scan.quantity ? 'quantity ' + scan.quantity : 'no quantity found']
-      .concat(scan.days ? [scan.days + ' days'] : [], scan.directions ? [scan.directions] : []).join(' · ');
     out.textContent = '';
-    out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '), said]));
+    out.appendChild(el('p', {}, [el('strong', {}, demo ? 'Sample answer: ' : 'Read from your photo (check it): '),
+      items.length + (items.length === 1 ? ' medicine.' : ' medicines.')]));
     if (demo) out.appendChild(el('p', { className: 'rw-rx-muted' }, 'The on-device model is not available in this browser, so this is the answer printed on the sample, not read by AI. In Chrome with built-in AI, the model reads the picture.'));
-    if (!m.matches.length) {
-      out.appendChild(el('p', {}, 'Nothing in the NADAC file matches "' + m.query + '". Try the generic name, or the first word, in the search box.'));
-      return;
+    var addAllNote = el('p', { className: 'rw-rx-copy-status' }, '');
+    var adders = [];
+    items.forEach(function (scan, i) { out.appendChild(scanItemCard(scan, i, adders, addAllNote)); });
+    if (items.length > 1) {
+      var addAll = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--primary' }, 'Add everything I can to my list');
+      addAll.addEventListener('click', function () {
+        var added = 0, skipped = 0;
+        adders.forEach(function (add) { if (add()) added += 1; else skipped += 1; });
+        addAllNote.textContent = 'Added ' + added + (added === 1 ? ' medicine' : ' medicines') + ' to your list.' +
+          (skipped ? ' ' + skipped + (skipped === 1 ? ' needs' : ' need') + ' a quantity from you or a matching medicine: open ' + (skipped === 1 ? 'it' : 'them') + ' below.' : '') + ' See the "My list" tab.';
+      });
+      out.insertBefore(addAll, out.children[demo ? 2 : 1]);
+      out.insertBefore(addAllNote, addAll.nextSibling);
     }
-    out.appendChild(el('p', {}, (m.exact ? 'Pick the medicine to price' : 'No exact strength or form match. These share the name; pick the right one to price') +
-      (scan.quantity ? ' ' + scan.quantity + ' of it:' : ':')));
-    var list = el('div', { className: 'rw-rx-scan-pick' });
-    m.matches.forEach(function (d) {
-      var b = el('button', { type: 'button' }, [el('span', {}, RX.clean(d.n)), el('span', { className: 'rw-rx-mono' }, RX.unitPrice(d.p) + ' / ' + d.u)]);
-      b.addEventListener('click', function () { selectWith(d, RX.scanQuantity(d, scan)); });
-      list.appendChild(b);
-    });
-    out.appendChild(list);
+  }
+
+  function scanItemCard(scan, i, adders, allNote) {
+    var m = RX.matchScan(S.data.drugs, scan);
+    var said = [[scan.drug, scan.strength, scan.form].filter(Boolean).join(' ')];
+    var line = el('p', { className: 'rw-rx-item-said' }, [
+      el('span', {}, (scan.quantity ? 'Quantity ' + scan.quantity + (scan.quantityUnit ? ' ' + scan.quantityUnit : '') : 'No quantity found') + (scan.days ? ' · ' + scan.days + ' days' : '') + (scan.directions ? ' · ' + scan.directions : '')),
+      ' ', termButton('disp'), termButton('sig')
+    ]);
+    var card = el('div', { className: 'rw-rx-item' }, [el('h3', {}, (i + 1) + '. ' + said[0]), line]);
+    if (!m.matches.length) {
+      card.appendChild(el('p', {}, 'Nothing in the NADAC file matches "' + m.query + '". Try the generic name, or the first word, in the "Price a medicine" tab.'));
+      return card;
+    }
+    card.appendChild(el('p', { className: 'rw-rx-qty-hint' }, m.exact ? 'Matching medicine:' : 'No exact strength or form match. These share the name, so pick the right one:'));
+    var selectBox = el('select', { className: 'rw-rx-input', 'data-clarity-mask': 'True', 'aria-label': 'Matching medicine for ' + said[0] },
+      m.matches.map(function (d, j) { return el('option', { value: String(j) }, RX.clean(d.n) + ' (' + RX.unitPrice(d.p) + ' / ' + d.u + ')'); }));
+    card.appendChild(selectBox);
+    function chosen() { return m.matches[Number(selectBox.value)]; }
+    var note = el('p', { className: 'rw-rx-copy-status' }, '');
+    var q = function () { return RX.scanQuantity(chosen(), scan); };
+    var actions = el('div', { className: 'rw-rx-item-actions' });
+    var add = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'Add to my list');
+    var open = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'See price and what to say');
+    function tryAdd() {
+      var d = chosen(), qq = q();
+      if (!qq.qty) { note.textContent = qq.note + ' Use "See price and what to say" to set it.'; return false; }
+      var result = addToList(d, qq.qty);
+      note.textContent = result === 'full' ? 'Your list is full (' + RX.LIST_MAX + ' medicines).' : result === 'updated' ? 'Updated on your list.' : 'Added to your list.';
+      return result !== 'full';
+    }
+    add.addEventListener('click', tryAdd);
+    open.addEventListener('click', function () { selectWith(chosen(), q()); });
+    actions.appendChild(add);
+    actions.appendChild(open);
+    card.appendChild(actions);
+    card.appendChild(note);
+    adders.push(function () { var qq = q(); if (!qq.qty) return false; var r = addToList(chosen(), qq.qty); return r !== 'full'; });
+    return card;
   }
 
   // Select a medicine and price the quantity the doctor wrote when it is a plain count (RX.scanQuantity); otherwise say what to set.
   function selectWith(d, q) {
+    showTab('price', true);
     select(d);
     if (q.qty) {
       setQty(q.qty);
@@ -575,7 +833,7 @@
   $('rx-doc-name').addEventListener('input', function () { if (S.drug) { renderHandoff(); if (S.aiRaw) showAi(); } });
   $('rx-ai-btn').addEventListener('click', runAi);
   $('rx-ai-reset').addEventListener('click', function () { aiReset(); $('rx-ai-btn').focus(); });
-  [].forEach.call(document.querySelectorAll('[data-rx-copy]'), function (b) {
+  all('[data-rx-copy]').forEach(function (b) {
     b.addEventListener('click', function () { copyFrom(b); });
     b.addEventListener('blur', function () { if (b.hasAttribute('data-rx-label')) b.textContent = b.getAttribute('data-rx-label'); });
   });
@@ -585,29 +843,37 @@
     b.addEventListener('click', function () { $('rx-deny-text').value = ex.text; renderDenial(); });
     $('rx-deny-chips').appendChild(b);
   });
-  $('rx-scan-btn').addEventListener('click', function () {
-    if (!S.data) { scanSay('The price file is not loaded yet. Wait for it, or press Try again above.'); return; }
-    if (!scanReady) { scanSay('Reading a photo needs Chrome with its built-in AI model, which is not available here. Type the medicine and the quantity instead, or press "Try a sample prescription" to see how it works.'); return; }
-    $('rx-scan-file').click();
-  });
-  $('rx-scan-file').addEventListener('change', function () {
-    var file = $('rx-scan-file').files && $('rx-scan-file').files[0];
-    $('rx-scan-file').value = '';
-    if (file) runScan(file);
-  });
-  $('rx-scan-sample').addEventListener('click', function () { runScan('sample'); });
+
+  function wireScan(kind, buttonId, fileId, sampleId) {
+    $(buttonId).addEventListener('click', function () {
+      if (kind === 'rx' && !S.data) { say(kind, 'The price file is not loaded yet. Wait for it, or press Try again above.'); return; }
+      if (!scanReady) { say(kind, 'Reading a photo needs Chrome with its built-in AI model, which is not available here. Type it instead' + (S.demo ? ', or press the sample button to see how it works.' : '.')); return; }
+      $(fileId).click();
+    });
+    $(fileId).addEventListener('change', function () {
+      var file = $(fileId).files && $(fileId).files[0];
+      $(fileId).value = '';
+      if (file) runScan(kind, file);
+    });
+    $(sampleId).addEventListener('click', function () { runScan(kind, 'sample'); });
+  }
+  wireScan('rx', 'rx-scan-btn', 'rx-scan-file', 'rx-scan-sample');
+  wireScan('deny', 'rx-deny-btn', 'rx-deny-file', 'rx-deny-sample');
+
   $('rx-search').addEventListener('input', render);
   $('rx-clear').addEventListener('click', clearAll);
   $('rx-reset').addEventListener('click', resetAll);
-  [].forEach.call(document.querySelectorAll('[data-rx-type]'), function (b) {
+  all('[data-rx-type]').forEach(function (b) {
     b.addEventListener('click', function () { S.filters.type = b.getAttribute('data-rx-type'); render(); });
   });
-  [].forEach.call(document.querySelectorAll('[data-rx-unit]'), function (b) {
+  all('[data-rx-unit]').forEach(function (b) {
     b.addEventListener('click', function () { S.filters.unit = b.getAttribute('data-rx-unit'); render(); });
   });
-  [].forEach.call(document.querySelectorAll('[data-rx-q]'), function (c) {
+  all('[data-rx-q]').forEach(function (c) {
     c.addEventListener('click', function () { $('rx-search').value = c.getAttribute('data-rx-q'); render(); $('rx-search').focus(); });
   });
 
+  applyAddress();
+  renderList();
   load();
 })();

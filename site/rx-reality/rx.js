@@ -7,7 +7,7 @@
 
   // WHERE FILES LIVE. The only place the page learns the location of its data.
   // Dev and live are the same layout (the folder is copied as a whole), so the value does not change.
-  var PATHS = { data: './data/', sample: './sample-prescription.svg' };
+  var PATHS = { data: './data/', sample: './sample-prescription.svg', sampleRejection: './sample-rejection.svg' };
 
   // The one formula (AGENTS.md rules 1 and 10): fair cash = wholesale x 1.15 + a flat dispensing fee.
   var MARGIN_MULTIPLIER = 1.15;
@@ -387,61 +387,73 @@
   // `reason` is the PLAYBOOKS script that fits, or null when no script helps (then the card says what to ask instead).
   var DENIALS = [
     { id: 'prior-auth', codes: ['75'], words: [/prior auth/i, /pre-?auth/i, /\bPA\s*[:\-]?\s*(?:is\s+)?(?:req|required|needed|denied)/i, /\b(?:requires?|needs?)\s+PA\b/i, /\bPA\s+on file\b/i, /authorization (?:is )?required/i],
+      term: 'prior-auth',
       title: 'Prior authorization needed',
       plain: 'Your plan will pay only after your doctor gets its approval first. Nothing is wrong with the prescription. The pharmacy cannot bill the plan until the doctor\'s office sends the plan a request, which can take a few days.',
       ask: ['Can I have a few days\' supply now, or what is the cash price today?', 'Can you tell my doctor\'s office that the plan needs a prior authorization, and what the plan\'s fax or phone number is?'],
       reason: 'prior-auth' },
     { id: 'not-covered', codes: ['70'], words: [/(?<!(?:patient|member)(?: is| was)? )not covered/i, /non-?formulary/i, /not on (?:the )?formulary/i, /plan exclusion/i, /benefit exclusion/i, /excluded/i],
+      term: 'formulary',
       title: 'This drug is not on your plan\'s list',
       plain: 'Your plan does not pay for this particular drug (it is "non-formulary" or excluded). A different drug, or a generic version, may be covered. Your doctor can also ask the plan for an exception.',
       ask: ['Is there a generic or a covered alternative for this?', 'What is the cash price compared with my plan\'s cost for a covered option?'],
       reason: 'non-formulary' },
     { id: 'quantity', codes: ['76'], words: [/plan limitations? exceeded/i, /quantity limit/i, /days?[ -]supply (?:limit|too)/i, /max(?:imum)? quantity/i, /exceeds? (?:the )?(?:plan )?limit/i],
+      term: 'quantity-limit',
       title: 'More than your plan allows at once',
       plain: 'Your plan limits how much of this drug it pays for in one fill (for example 30 tablets a month). The prescription asks for more than that limit.',
       ask: ['What is the largest amount the plan will pay for? Can you fill that and bill the rest as cash?', 'Can you ask my doctor to change the quantity or request an override?'],
       reason: 'prior-auth' },
     { id: 'refill-too-soon', codes: ['79'], words: [/refill too soon/i, /early refill/i, /too soon to (?:fill|refill)/i],
+      term: 'refill-too-soon',
       title: 'Refilled too early',
       plain: 'Your plan thinks you have not used up the last fill yet. Plans usually allow a refill only after most of the days supply has passed (often around 75% to 80%).',
       ask: ['What is the earliest date my plan will pay for this?', 'The dose changed, or I am travelling, or the last fill was lost: can you ask the plan for an override?'],
       reason: null },
     { id: 'step-therapy', codes: ['608'], words: [/step therapy/i, /try (?:another|a different) drug first/i, /alternate drug therapy/i],
+      term: 'step-therapy',
       title: 'Plan wants you to try another drug first',
       plain: 'Your plan has a "step" rule: it pays for this drug only after you have tried a cheaper one (and it did not work or caused problems). Your doctor can ask the plan to skip the step if there is a medical reason.',
       ask: ['Which drug does the plan want me to try first?', 'Can my doctor ask for a step therapy exception?'],
       reason: 'prior-auth' },
     { id: 'safety-check', codes: ['88'], words: [/\bDUR\b/, /drug[ -]drug/i, /interaction/i, /duplicate therapy/i, /therapeutic duplication/i],
+      term: 'safety-check',
       title: 'A pharmacy safety check stopped it',
       plain: 'This is not really an insurance denial. A safety check flagged something, such as two drugs that interact or two drugs that do the same job. The pharmacist has to review it, and often only needs to call your doctor.',
       ask: ['What did the safety check find?', 'Can you call my doctor to confirm it is fine, and fill it after that?'],
       reason: null },
     { id: 'coverage', codes: ['65', '67', '68', '69'], words: [/not covered patient/i, /(?:patient|member) (?:is |was )?not covered/i, /coverage (?:has )?(?:terminated|expired|ended|inactive)/i, /\binactive\b/i, /not eligible/i, /eligibility/i, /member not found/i, /filled (?:before|after) coverage/i],
+      term: null,
       title: 'The plan says you are not covered right now',
       plain: 'The plan does not show active coverage for you on this date. It can be a lapsed policy, a new plan the pharmacy does not have yet, or a typo in your member ID.',
       ask: ['Can you check my member ID and date of birth against my card?', 'Can you run it with my newest card? Meanwhile, what is the cash price today?'],
       reason: null },
     { id: 'other-payer', codes: ['41'], words: [/other (?:processor|payer|insurance)/i, /primary payer/i, /coordination of benefits/i, /bill (?:medicare|medicaid)/i],
+      term: null,
       title: 'Another insurer should be billed first',
       plain: 'The plan says a different insurance (for example Medicare, Medicaid or a second plan) pays first. The pharmacy has to bill that one before this plan.',
       ask: ['Which insurer does the plan say should be billed first?', 'Can you bill that one, then this plan for what is left?'],
       reason: null },
     { id: 'paperwork', codes: [], words: [/\bM\/I\b/i, /\b(?:missing|invalid)\b[^.]{0,30}\b(?:id|npi|ndc|prescriber|quantity|days?|number|field|data|information|info|code|date|dob)\b/i, /not on file/i],
+      term: null,
       title: 'A detail on the claim is missing or wrong',
       plain: 'The claim had a missing or wrong detail (such as the doctor\'s ID, the drug code or your birth date). This is usually a paperwork fix the pharmacy can make with a phone call, not a refusal to pay.',
       ask: ['Which detail was missing or wrong, and can you correct it now?', 'Do you need anything from me or from my doctor\'s office?'],
       reason: null },
     { id: 'no-refills', codes: [], words: [/no refills?/i, /refills? (?:remaining|exceeded|authorization)/i, /prescription (?:has )?expired/i, /expired prescription/i, /out of refills/i],
+      term: 'refills',
       title: 'No refills left, or the prescription expired',
       plain: 'The prescription has used all its refills or is too old to fill. The pharmacy needs a new prescription from your doctor. This is not an insurance problem.',
       ask: ['Can you send my doctor a renewal request today?', 'Can I have a short emergency supply while we wait?'],
       reason: null },
     { id: 'copay', codes: [], words: [/deductible/i, /co-?pay/i, /co-?insurance/i, /patient pay/i, /tier [3-5]\b/i, /cost[ -]share/i],
+      term: 'copay',
       title: 'Covered, but you pay a lot of it',
       plain: 'The plan did approve the drug. What you owe is high because you have not met your deductible yet, or because the drug sits on an expensive tier. Sometimes the cash price (or a discount card) is lower than the copay.',
       ask: ['What is the cash price compared with my copay?', 'Is there a lower-tier or generic version my plan covers for less?'],
       reason: 'high-copay' },
     { id: 'brand-only', codes: [], words: [/dispense as written/i, /\bDAW\b/i, /brand (?:medically )?necessary/i, /substitution (?:not|isn)/i],
+      term: 'daw',
       title: 'The prescription says brand only',
       plain: 'The prescriber marked the prescription so that only the brand may be given ("dispense as written"). The pharmacy cannot swap in a cheaper generic unless your doctor agrees.',
       ask: ['Does this prescription allow a generic, or is it marked Dispense As Written?', 'If a generic is fine, can you ask my doctor to update it?'],
@@ -484,28 +496,36 @@
   }
 
   // --- Reading a prescription photo (on-device model only; the person confirms the answer) -----------------------------------
-  // The model is asked for six fields and nothing about who the patient or the doctor is. Whatever it answers is untrusted: parseScan keeps
-  // only these fields, as short clean text and whole numbers in range.
-  var SCAN_SCHEMA = {
+  // A prescription can list several medicines. The model is asked for a list of items with six fields each (and a unit for the quantity),
+  // and nothing about who the patient or the doctor is. Whatever it answers is untrusted: parseScan keeps only these fields, as short clean
+  // text and whole numbers in range, and at most SCAN_ITEMS_MAX items.
+  var SCAN_ITEMS_MAX = 10;
+  var SCAN_ITEM_SCHEMA = {
     type: 'object',
     properties: {
       drug_name: { type: 'string' }, strength: { type: 'string' }, form: { type: 'string' },
-      quantity: { type: 'integer' }, days_supply: { type: 'integer' }, directions: { type: 'string' }
+      quantity: { type: 'integer' }, quantity_unit: { type: 'string' }, days_supply: { type: 'integer' }, directions: { type: 'string' }
     },
-    required: ['drug_name', 'strength', 'form', 'quantity', 'days_supply', 'directions']
+    required: ['drug_name', 'strength', 'form', 'quantity', 'quantity_unit', 'days_supply', 'directions']
   };
+  var SCAN_SCHEMA = { type: 'object', properties: { medicines: { type: 'array', items: SCAN_ITEM_SCHEMA } }, required: ['medicines'] };
 
-  // What the sample prescription image says (tests compare this with the image's own text, rule 12).
-  var SAMPLE_SCAN = { drug_name: 'Atorvastatin Calcium', strength: '20 mg', form: 'tablet', quantity: 90, days_supply: 90, directions: 'Take 1 tablet by mouth once daily' };
+  // What the built-in sample prescription says (tests compare this with the image's own text, rule 12).
+  var SAMPLE_SCAN = { medicines: [
+    { drug_name: 'Atorvastatin Calcium', strength: '20 mg', form: 'tablet', quantity: 90, quantity_unit: 'tablets', days_supply: 90, directions: 'Take 1 tablet by mouth once daily' },
+    { drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets', days_supply: 30, directions: 'Take 1 tablet by mouth once daily' },
+    { drug_name: 'Acyclovir', strength: '5%', form: 'ointment', quantity: 30, quantity_unit: 'g', days_supply: 0, directions: 'Apply to the sore 5 times daily' }
+  ] };
 
   function scanPrompt() {
     return [
-      'This is a photo of a prescription. Read only what is printed on it and do not guess.',
-      'Answer as JSON with these fields:',
+      'This is a photo of a prescription. It may list one medicine or several. Read only what is printed on it and do not guess.',
+      'Answer as JSON: {"medicines": [ ... ]} with one item per medicine, at most ' + SCAN_ITEMS_MAX + ', in the order printed. Each item has:',
       'drug_name: the medicine as printed (generic or brand).',
       'strength: for example "20 mg" ("" if not shown).',
       'form: tablet, capsule, cream, ointment, patch, inhaler and so on ("" if not shown).',
       'quantity: the amount to dispense, the number after "Disp", "Dispense", "Qty" or "#" (0 if not shown).',
+      'quantity_unit: what that number counts, exactly as printed, for example "tablets", "g", "mL", "tube", "pen" ("" if not shown).',
       'days_supply: the days supply (0 if not shown).',
       'directions: the directions, the "Sig", in a few words ("" if not shown).',
       'Never include a patient name, a doctor name, an address, a date of birth or an ID number.'
@@ -521,25 +541,72 @@
     return n >= 1 && n <= max ? n : null;
   }
 
-  // Check what the model said. {ok:true, scan} or {ok:false, why}. Nothing outside the six fields is kept.
+  function oneScanItem(obj) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    var text = function (v, n) { return typeof v === 'string' ? clean(v).slice(0, n) : ''; };
+    var item = {
+      drug: text(obj.drug_name, 80), strength: text(obj.strength, 30), form: text(obj.form, 30),
+      quantity: wholeIn(obj.quantity, MAX_QTY), quantityUnit: text(obj.quantity_unit, 20), days: wholeIn(obj.days_supply, 365), directions: text(obj.directions, 120)
+    };
+    return item.drug ? item : null;
+  }
+
+  // Check what the model said: {ok:true, items:[...], skipped:n} or {ok:false, why}. Nothing outside the known fields is kept.
+  // A single object (no "medicines" list) is accepted as a list of one.
   function parseScan(raw) {
     var obj = raw;
     if (typeof raw === 'string') {
       try { obj = JSON.parse(raw); } catch (e) { return { ok: false, why: 'The answer was not readable.' }; }
     }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, why: 'The answer was not readable.' };
-    var text = function (v, n) { return typeof v === 'string' ? clean(v).slice(0, n) : ''; };
-    var scan = {
-      drug: text(obj.drug_name, 80), strength: text(obj.strength, 30), form: text(obj.form, 30),
-      quantity: wholeIn(obj.quantity, MAX_QTY), days: wholeIn(obj.days_supply, 365), directions: text(obj.directions, 120)
-    };
-    if (!scan.drug) return { ok: false, why: 'No medicine name was found in the photo.' };
-    return { ok: true, scan: scan };
+    var list = Array.isArray(obj.medicines) ? obj.medicines : [obj];
+    var items = list.slice(0, SCAN_ITEMS_MAX).map(oneScanItem).filter(Boolean);
+    if (!items.length) return { ok: false, why: 'No medicine name was found in the photo.' };
+    return { ok: true, items: items, skipped: list.length - items.length };
+  }
+
+  // --- Reading a rejection notice (the same on-device model; the text is then explained by the fixed table above) -----------------
+  var DENIAL_SCAN_SCHEMA = {
+    type: 'object',
+    properties: { rejections: { type: 'array', items: { type: 'object', properties: { medicine: { type: 'string' }, message: { type: 'string' } }, required: ['medicine', 'message'] } } },
+    required: ['rejections']
+  };
+
+  var SAMPLE_REJECTIONS = { rejections: [
+    { medicine: 'Eliquis 5 mg tablet', message: 'Reject 75 - Prior authorization required' },
+    { medicine: 'Lisinopril 10 mg tablet', message: 'Reject 79 - Refill too soon' },
+    { medicine: 'Ozempic 0.25 mg pen', message: 'Reject 70 - Product/service not covered. Step therapy required' }
+  ] };
+
+  function denialScanPrompt() {
+    return [
+      'This is a photo of a pharmacy receipt, a claim printout or an insurance letter that says a prescription was rejected or denied.',
+      'Answer as JSON: {"rejections": [ ... ]} with one item per rejected medicine, at most ' + SCAN_ITEMS_MAX + '. Each item has:',
+      'medicine: the medicine name as printed ("" if none is named).',
+      'message: the reason or reject code text, copied as printed, short (for example "Reject 75 - Prior authorization required").',
+      'Never include a patient name, a member ID, a claim number, an address, a date of birth or a dollar amount.'
+    ].join('\n');
+  }
+
+  function parseDenialScan(raw) {
+    var obj = raw;
+    if (typeof raw === 'string') {
+      try { obj = JSON.parse(raw); } catch (e) { return { ok: false, why: 'The answer was not readable.' }; }
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, why: 'The answer was not readable.' };
+    var list = Array.isArray(obj.rejections) ? obj.rejections : [obj];
+    var items = list.slice(0, SCAN_ITEMS_MAX).map(function (r) {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+      var message = typeof r.message === 'string' ? cleanBlock(r.message).slice(0, 300) : '';
+      return message ? { medicine: typeof r.medicine === 'string' ? clean(r.medicine).slice(0, 80) : '', message: message } : null;
+    }).filter(Boolean);
+    if (!items.length) return { ok: false, why: 'No rejection message was found in the photo.' };
+    return { ok: true, items: items };
   }
 
   // Words for matching: lower case, "20mg" -> "20 mg", plural -> singular ("tablets" -> "tablet").
   function scanWords(text) {
-    return clean(text).toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\.(?=\s|$)/g, '').replace(/(\d)([a-z])/g, '$1 $2').replace(/[^a-z0-9.%\/ ]+/g, ' ').split(/\s+/).filter(Boolean)
+    return clean(text).toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\/(?:day|dose|hr|hour|wk|week|patch)\b/g, '').replace(/\.(?=\s|$)/g, '').replace(/(\d)([a-z])/g, '$1 $2').replace(/[^a-z0-9.%\/ ]+/g, ' ').split(/\s+/).filter(Boolean)
       .map(function (w) { return w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w; }).join(' ');
   }
 
@@ -551,12 +618,27 @@
     });
   }
 
-  // The quantity to price for a picked medicine. Only a count of tablets, capsules or units (unit EA) is used; for grams and millilitres the
-  // prescription's number may be a tube or a pen, so the person sets the amount (a wrong amount would be a wrong price, rule 1).
+  // What a prescription's quantity counts: a plain count (tablets, patches, units), grams, millilitres, or a package (tube, pen, bottle...).
+  function unitKind(text) {
+    var t = clean(text).toLowerCase().replace(/\./g, '');
+    if (!t) return 'count';
+    if (/^(?:g|gm|gms|gram|grams)$/.test(t)) return 'gram';
+    if (/^(?:ml|mls|milliliters?|millilitres?|cc)$/.test(t)) return 'ml';
+    if (/^(?:tabs?|tablets?|caps?|capsules?|patch(?:es)?|each|ea|units?|pills?|counts?|ct|doses?|softgels?)$/.test(t)) return 'count';
+    return 'package';
+  }
+
+  // The quantity to price for a picked medicine, or null and a note telling the person what to set. The number is used only when what it
+  // counts agrees with how the medicine is priced (EA: a count or a package such as one inhaler; GM: grams; ML: millilitres).
+  // Otherwise "1 tube" would price 1 gram, and a wrong amount is a wrong price (rule 1).
   function scanQuantity(drug, scan) {
     if (scan.quantity === null || scan.quantity === undefined) return { qty: null, note: 'The prescription gave no quantity, so set it yourself.' };
-    if (drug.u !== 'EA') return { qty: null, note: 'This one is priced per ' + (drug.u === 'GM' ? 'gram' : 'millilitre') + '. The prescription says ' + scan.quantity + ', which may be a tube or a pen, so set the real amount in ' + unitInfo(drug.u).label + ' yourself.' };
-    return { qty: scan.quantity, note: '' };
+    var kind = unitKind(scan.quantityUnit);
+    var fits = drug.u === 'EA' ? (kind === 'count' || kind === 'package') : drug.u === 'GM' ? kind === 'gram' : kind === 'ml';
+    if (fits) return { qty: scan.quantity, note: '' };
+    var per = drug.u === 'EA' ? 'tablet, capsule or unit' : drug.u === 'GM' ? 'gram' : 'millilitre';
+    var said = scan.quantity + (clean(scan.quantityUnit) ? ' ' + clean(scan.quantityUnit) : '');
+    return { qty: null, note: 'The prescription says ' + said + ', but this medicine is priced per ' + per + '. Set the real amount in ' + unitInfo(drug.u).label + ' yourself.' };
   }
 
   // Candidate medicines for a scan, most specific first: name + strength + form, then name + strength, then the name alone.
@@ -573,6 +655,103 @@
       if (found.length) return { query: q, matches: found, exact: !!scan.strength && i <= 3 };
     }
     return { query: scanWords(scan.drug), matches: [], exact: false };
+  }
+
+  // --- Plain-English help for every medical or insurance term the page uses (the little "i" icons) ---------------------------------
+  var GLOSSARY = {
+    'nadac': { label: 'NADAC', plain: 'The average price US pharmacies actually pay to buy a drug, published every week by Medicare and Medicaid (CMS). It is what the drug costs the pharmacy, not what you are charged.' },
+    'wholesale': { label: 'Pharmacy wholesale', plain: 'What the pharmacy pays to get the medicine. A fair price for you is a bit higher, because the pharmacy has to cover its costs and make a small profit.' },
+    'fair-cash': { label: 'Fair cash target', plain: 'A reasonable price to pay in cash without insurance: the wholesale price plus 15%, plus $6 for the pharmacist\'s work. Use it as a starting point when you talk to the pharmacy. It is not a quote.' },
+    'per-unit': { label: 'Price per unit', plain: 'The cost of one tablet, one gram or one millilitre. Multiply it by how much you get to see the total.' },
+    'unit-ea': { label: 'EA (each)', plain: 'Priced per piece: one tablet, one capsule, one patch or one inhaler.' },
+    'unit-gm': { label: 'GM (gram)', plain: 'Priced per gram. Creams and ointments are sold this way, so a 30 g tube is 30 grams.' },
+    'unit-ml': { label: 'ML (millilitre)', plain: 'Priced per millilitre. Liquids and pens are sold this way. A small teaspoon is about 5 mL.' },
+    'generic': { label: 'Generic', plain: 'The same medicine as the brand-name one, with the same active ingredient, usually much cheaper. The FDA requires it to work the same way.' },
+    'brand': { label: 'Brand', plain: 'The medicine sold under the company\'s own name (for example Lipitor). It is usually more expensive than the generic with the same ingredient.' },
+    'brand-generic': { label: 'Brand-name generic (B-ANDA)', plain: 'A generic medicine that is sold under a brand-style name. Its price is set like a generic.' },
+    'biologic': { label: 'Brand biologic (B-BIO)', plain: 'A brand medicine made from living cells, such as some injections. These are expensive, and cheaper copies are only starting to appear.' },
+    'otc': { label: 'OTC (over the counter)', plain: 'You can buy it without a prescription. Your insurance may not pay for it.' },
+    'rx': { label: 'Prescription (Rx)', plain: 'You need a doctor\'s prescription to get this medicine.' },
+    'ndc': { label: 'NDC', plain: 'An 11-digit number on the box that identifies exactly one product, like a barcode for medicines.' },
+    'prior-auth': { label: 'Prior authorization', plain: 'Your insurance wants your doctor to ask for approval before it will pay for this medicine. It often takes a few days.' },
+    'formulary': { label: 'Formulary', plain: 'The list of medicines your insurance plan agrees to pay for. A drug that is not on it is called non-formulary.' },
+    'step-therapy': { label: 'Step therapy', plain: 'Your insurance wants you to try a cheaper medicine first. It pays for this one only if the cheaper one did not work for you.' },
+    'quantity-limit': { label: 'Quantity limit', plain: 'The most your insurance will pay for at one time, for example 30 tablets a month.' },
+    'refill-too-soon': { label: 'Refill too soon', plain: 'Your insurance thinks you still have enough of the last fill. It usually allows a refill only after about three quarters of the days have passed.' },
+    'days-supply': { label: 'Days supply', plain: 'How many days the medicine should last if you take it as directed.' },
+    'sig': { label: 'Sig (directions)', plain: 'The doctor\'s instructions for how to take it, for example "1 tablet by mouth once daily". Short for the Latin "signa", write.' },
+    'disp': { label: 'Disp (dispense)', plain: 'How much the pharmacy should hand you, for example #90 means 90 tablets.' },
+    'refills': { label: 'Refills', plain: 'How many more times you can get the same prescription without seeing the doctor again.' },
+    'daw': { label: 'DAW (dispense as written)', plain: 'The doctor ticked a box saying the pharmacy must give exactly this brand and not swap in a generic.' },
+    'copay': { label: 'Copay', plain: 'The fixed amount you pay at the counter for a medicine when you use insurance.' },
+    'deductible': { label: 'Deductible', plain: 'The amount you must pay yourself each year before your insurance starts paying.' },
+    'tier': { label: 'Tier', plain: 'Plans sort medicines into price levels. Higher tiers cost you more. Generics are usually on the lowest tier.' },
+    'reject-code': { label: 'Reject code', plain: 'A short number the insurance computer sends back to the pharmacy to say why it did not pay, for example 75. The pharmacist can read it to you.' },
+    'safety-check': { label: 'Safety check (DUR)', plain: 'A check the pharmacy computer runs for problems such as two medicines that clash. It is not about money.' }
+  };
+
+  function termHelp(key) { return has(GLOSSARY, key) ? GLOSSARY[key] : null; }
+
+  // --- Which tab to show and whether demo mode is on, from the address (?demo, #demo, #scan, #insurance&demo ...) ----------------------
+  // Demo mode only shows the quick tries and the sample buttons; the people who use the page normally never see them.
+  var TAB_IDS = ['price', 'scan', 'insurance', 'list'];
+  function parseMode(search, hash) {
+    var demo = false, tab = 'price';
+    String(search || '').replace(/^\?/, '').split('&').filter(Boolean).forEach(function (pair) {
+      var kv = pair.split('=');
+      var name = '', value = '';
+      try { name = decodeURIComponent(kv[0]).toLowerCase(); value = decodeURIComponent(kv[1] || ''); } catch (e) { return; }
+      if (name === 'demo' && !/^(?:0|false|no|off)$/i.test(value)) demo = true;
+    });
+    String(hash || '').replace(/^#/, '').split(/[&,;\/]+/).forEach(function (token) {
+      var t = token.trim().toLowerCase();
+      if (t === 'demo') demo = true;
+      else if (TAB_IDS.indexOf(t) !== -1) tab = t;
+    });
+    return { demo: demo, tab: tab };
+  }
+
+  function buildHash(tab, demo) {
+    var parts = [];
+    if (TAB_IDS.indexOf(tab) > 0) parts.push(tab);
+    if (demo) parts.push('demo');
+    return parts.length ? '#' + parts.join('&') : '';
+  }
+
+  // --- "My list": several medicines priced together, kept only in memory ------------------------------------------------------------
+  // Each row is priced with the one formula; the totals add the rows' rounded cents, so the numbers shown always add up.
+  var LIST_MAX = 20;
+  function listAdd(list, drug, qty) {
+    var q = cleanQty(qty, drug.u);
+    var i = list.findIndex(function (x) { return x.drug === drug; });
+    if (i !== -1) return { list: list.map(function (x, j) { return j === i ? { drug: drug, qty: q } : x; }), result: 'updated' };
+    if (list.length >= LIST_MAX) return { list: list, result: 'full' };
+    return { list: list.concat([{ drug: drug, qty: q }]), result: 'added' };
+  }
+  function listRemove(list, drug) { return list.filter(function (x) { return x.drug !== drug; }); }
+  function listSetQty(list, drug, qty) {
+    return list.map(function (x) { return x.drug === drug ? { drug: drug, qty: cleanQty(qty, drug.u) } : x; });
+  }
+  function cents(n) { return Math.round(n * 100); }
+  function dollars(c) { return '$' + (c / 100).toFixed(2); }
+  function listView(list) {
+    var wholesale = 0, fair = 0;
+    var rows = list.map(function (x) {
+      var p = calcPrices(x.drug.p, x.qty);
+      var w = cents(p.wholesale), f = cents(p.fairCash);
+      wholesale += w;
+      fair += f;
+      return { drug: x.drug, name: clean(x.drug.n), qty: x.qty, unit: x.drug.u, unitLabel: unitInfo(x.drug.u).label, perUnit: unitPrice(x.drug.p) + ' / ' + x.drug.u, wholesale: dollars(w), fairCash: dollars(f) };
+    });
+    return { rows: rows, count: rows.length, wholesale: dollars(wholesale), fairCash: dollars(fair), full: rows.length >= LIST_MAX };
+  }
+  // The text of the Copy button, built from the same view the page draws (rule 9).
+  function listText(view, asOf) {
+    var lines = view.rows.map(function (r) { return '- ' + r.name + ', ' + r.qty + ' ' + r.unit + ': wholesale ' + r.wholesale + ', fair cash ' + r.fairCash; });
+    return ['My medicine list (CMS NADAC' + (asOf ? ' as of ' + clean(asOf) : '') + ')'].concat(lines, [
+      'Total wholesale ' + view.wholesale + ', total fair cash target ' + view.fairCash + ' (each fill includes the $' + DISPENSING_FEE.toFixed(0) + ' dispensing fee).',
+      'Wholesale is what pharmacies pay on average, not a retail price.'
+    ]).join('\n');
   }
 
   // A designed message for a file that did not load (S5): missing, invalid, offline or anything else.
@@ -603,7 +782,10 @@
     typeGroup: typeGroup, searchView: searchView, generation: generation, unitPrice: unitPrice, qtyForUnit: qtyForUnit, parseQty: parseQty,
     cardModel: cardModel, describeLoadError: describeLoadError, formsView: formsView, savingLine: savingLine,
     costPlusTerm: costPlusTerm, DENIALS: DENIALS, DENIAL_EXAMPLES: DENIAL_EXAMPLES, explainDenial: explainDenial,
-    scanQuantity: scanQuantity, SCAN_SCHEMA: SCAN_SCHEMA, SAMPLE_SCAN: SAMPLE_SCAN, scanPrompt: scanPrompt, parseScan: parseScan, matchScan: matchScan, scanWords: scanWords,
+    scanQuantity: scanQuantity, unitKind: unitKind, SCAN_SCHEMA: SCAN_SCHEMA, SCAN_ITEMS_MAX: SCAN_ITEMS_MAX,
+    DENIAL_SCAN_SCHEMA: DENIAL_SCAN_SCHEMA, SAMPLE_REJECTIONS: SAMPLE_REJECTIONS, denialScanPrompt: denialScanPrompt, parseDenialScan: parseDenialScan,
+    GLOSSARY: GLOSSARY, termHelp: termHelp, TAB_IDS: TAB_IDS, parseMode: parseMode, buildHash: buildHash,
+    LIST_MAX: LIST_MAX, listAdd: listAdd, listRemove: listRemove, listSetQty: listSetQty, listView: listView, listText: listText, SAMPLE_SCAN: SAMPLE_SCAN, scanPrompt: scanPrompt, parseScan: parseScan, matchScan: matchScan, scanWords: scanWords,
     reasonKey: reasonKey, handoff: handoff, copyText: copyText,
     cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fillDoctorName: fillDoctorName, describeAiError: describeAiError, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
   };

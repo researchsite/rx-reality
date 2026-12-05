@@ -13,7 +13,7 @@ site/
     rx.css               styles: only --rw-* design tokens, classes prefixed rw-rx- (AGENTS.md S1)
     rx.js                helpers and the one implementation of the maths, search and scripts (window.RX; also require()-able by Node tests)
     rx-app.js            the page controller: only DOM wiring, it asks RX for every number and text
-    sample-prescription.svg  a made-up prescription for the "Try a sample prescription" button (labelled SAMPLE on the image)
+    sample-prescription.svg, sample-rejection.svg  made-up pictures for the demo-mode sample buttons (labelled SAMPLE on the image)
     data/drugs.json      dev copy (git-ignored): the real data/drugs.json, or the labelled sample, put there by scripts/sync-dev-assets.ps1
   tests/rx.test.js       Node tests for rx.js (node --test site/tests/rx.test.js); pytest runs them too when node is installed
   includes/, fonts/      dev copies of the RawWeights design system, nav, footer and fonts (git-ignored; synced)
@@ -56,3 +56,10 @@ deploy: compare a plain `curl` of the live file with the repo copy, and ask the 
 ## Cache version
 
 `index.html` loads `rx.css`, `rx.js` and `rx-app.js` with the same `?v=YYYYMMDD`. Change all three together whenever one of those files changes (a test checks they match, not that you bumped them), so a browser never mixes an old and a new file.
+
+## Tabs, demo mode and the "i" icons
+
+The page has four tabs (Price a medicine, Scan a prescription, Insurance said no, My list). The address picks the tab and demo mode:
+`#scan`, `#insurance`, `#list`, and `#demo` or `?demo` (combine: `#scan&demo`). Demo mode only shows the quick tries, the example chips and the
+sample buttons, so regular visitors are never shown samples. Every medical or insurance word has a round **i** that opens a plain-English note
+from `RX.GLOSSARY` (tests check each key used on the page exists). Demo pictures for presentations are in `_private/demo/` (not committed).

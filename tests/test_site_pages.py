@@ -105,7 +105,10 @@ def test_every_rx_id_string_in_the_app_exists_in_the_page() -> None:
     ids = set(re.findall(r'(?<![\w-])id="([^"]+)"', html)) | CREATED_BY_THE_CODE
     app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
     for used in set(re.findall(r"'(rx-[a-z0-9-]+)'", app)):
-        assert used in ids, used
+        if used.endswith("-"):  # a prefix the code completes ('rx-tab-' + name): some id must start with it
+            assert any(i.startswith(used) for i in ids), used
+        else:
+            assert used in ids, used
     for target in set(re.findall(r'data-rx-copy="([^"]+)"', html)):
         assert target in ids, target
 
@@ -135,7 +138,7 @@ def test_inputs_built_by_the_code_are_masked_from_analytics_too() -> None:
 
 def test_the_publish_script_copies_every_file_of_the_page() -> None:
     script = (ROOT / "scripts" / "publish-to-site.ps1").read_text(encoding="utf-8")
-    for f in ("index.html", "rx.css", "rx.js", "rx-app.js"):
+    for f in ("index.html", "rx.css", "rx.js", "rx-app.js", "sample-prescription.svg", "sample-rejection.svg"):
         assert f'"{f}"' in script, f
 
 
@@ -149,5 +152,33 @@ def test_the_javascript_tests_pass() -> None:
 def test_the_app_uses_the_one_quantity_parser() -> None:
     """Rule 10: both quantity handlers call RX.parseQty (tested in rx.test.js); the app holds no second copy of the check."""
     app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
-    assert app.count("RX.parseQty(") == 2
+    assert app.count("RX.parseQty(") == 3  # custom box (input, change) and the list rows
     assert "Math.floor(Number(" not in app
+
+
+def test_the_tabs_are_wired_to_their_panels() -> None:
+    """One task per tab: every tab names its panel, the Price tab starts selected, every other panel starts hidden."""
+    tags = parse("index.html")
+    tabs = [a for t, a in tags if t == "button" and a.get("role") == "tab"]
+    assert [a["data-rx-tab"] for a in tabs] == ["price", "scan", "insurance", "list"]
+    panels = {a.get("id"): a for t, a in tags if t == "section" and a.get("role") == "tabpanel"}
+    for a in tabs:
+        panel = panels[a["aria-controls"]]
+        assert panel["aria-labelledby"] == a["id"]
+        assert ("hidden" in panel) == (a["data-rx-tab"] != "price"), a["id"]
+        assert (a["aria-selected"] == "true") == (a["data-rx-tab"] == "price")
+
+
+def test_everything_that_is_only_for_demos_is_hidden_until_demo_mode() -> None:
+    """Regular visitors never see sample buttons or quick tries: each data-rx-demo element starts hidden."""
+    demo = [a for _, a in parse("index.html") if "data-rx-demo" in a]
+    assert len(demo) >= 5
+    for a in demo:
+        assert "hidden" in a, a
+
+
+def test_every_info_icon_names_a_term_and_is_a_button() -> None:
+    icons = [(t, a) for t, a in parse("index.html") if "data-rx-term" in a]
+    assert len(icons) >= 10
+    for tag, a in icons:
+        assert tag == "button" and a.get("type") == "button", a

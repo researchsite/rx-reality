@@ -27,7 +27,7 @@ $age = ((Get-Date) - [datetime]::ParseExact($json.as_of, "yyyy-MM-dd", $null)).T
 if ($age -gt $MaxAgeDays) { throw "data\drugs.json is as of $($json.as_of), $([int]$age) days old (limit $MaxAgeDays): refresh it first" }
 
 $plan = @()   # @{ From = <full path>; To = <path relative to the site project> }
-foreach ($f in @("index.html", "rx.css", "rx.js", "rx-app.js", "sample-prescription.svg")) {
+foreach ($f in @("index.html", "rx.css", "rx.js", "rx-app.js", "sample-prescription.svg", "sample-rejection.svg")) {
     $p = Join-Path $src $f
     if (-not (Test-Path $p)) { throw "Missing $p" }
     $plan += @{ From = $p; To = "rx-reality\$f" }
