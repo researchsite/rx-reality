@@ -23,7 +23,7 @@
     GM: { label: 'grams', presets: [5, 15, 30], defaultQty: 15 },
     ML: { label: 'mL', presets: [10, 30, 100], defaultQty: 30 }
   };
-  var TYPE_LABELS = { G: 'Generic (G)', B: 'Brand (B)', 'B-ANDA': 'Brand-name generic (B-ANDA)' };
+  var TYPE_LABELS = { G: 'Generic (G)', B: 'Brand (B)', 'B-ANDA': 'Brand-name generic (B-ANDA)', 'B-BIO': 'Brand biologic (B-BIO)' };
 
   // The four reasons a fill is blocked (PRD FR-3.3), each with a script for the pharmacist and a doctor message.
   // [DRUG] is replaced with the drug name that is shown on the card (rule 9: what is copied is what is shown).
@@ -173,7 +173,7 @@
       if (typeof d.n !== 'string' || !d.n.trim()) fail(at + 'n (name) is blank');
       if (!UNIT_PRESETS[d.u]) fail(at + 'u (unit) is not EA, GM or ML');
       if (typeof d.p !== 'number' || !(d.p > 0) || !Number.isFinite(d.p)) fail(at + 'p (price) is not a positive number');
-      if (!TYPE_LABELS[d.t]) fail(at + 't (type) is not G, B or B-ANDA');
+      if (!TYPE_LABELS[d.t]) fail(at + 't (type) is not G, B, B-ANDA or B-BIO');
       if (typeof d.otc !== 'boolean') fail(at + 'otc is not true or false');
       if (d.gp !== null && !(typeof d.gp === 'number' && d.gp > 0 && Number.isFinite(d.gp))) fail(at + 'gp is not null or a positive number');
       if (typeof d.ndc !== 'string' || !/^\d{11}$/.test(d.ndc)) fail(at + 'ndc is not 11 digits');

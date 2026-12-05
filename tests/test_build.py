@@ -1,0 +1,263 @@
+"""Aggregation and the fail-loud guard (AGENTS.md rules 4, 11; T2 acceptance criteria 3 to 7)."""
+
+import csv
+import gzip
+import json
+import statistics
+from pathlib import Path
+
+import pytest
+from helpers import HEADER, csv_text, many_drugs, row, write_csv
+
+from rxreality.build import MIN_DRUGS, aggregate, build_data, parse_as_of, parse_price, read_newest_week, render
+from rxreality.errors import BuildError
+from rxreality.validate import validate_drugs
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def agg(rows: list[list[str]]) -> list[dict[str, object]]:
+    return list(aggregate([dict(zip(HEADER, r, strict=True)) for r in rows]))
+
+
+# --- dates -------------------------------------------------------------------------------------------------------
+
+
+def test_dates_are_compared_as_dates_not_strings(tmp_path: Path) -> None:
+    # as strings "02/04/2026" > "11/30/2026" is False, but as strings "12/..." vs "02/..." would lie across years
+    p = write_csv(tmp_path / "a.csv", [row(as_of="02/04/2026"), row(as_of="11/30/2026", price="2.0"), row(as_of="03/01/2025", price="3.0")])
+    day, rows = read_newest_week(p)
+    assert day.isoformat() == "2026-11-30"
+    assert [r["NADAC Per Unit"] for r in rows] == ["2.0"]
+
+
+def test_year_beats_month_when_sorting() -> None:
+    assert parse_as_of("01/07/2027") > parse_as_of("12/30/2026")
+
+
+def test_single_date_file(tmp_path: Path) -> None:
+    day, rows = read_newest_week(write_csv(tmp_path / "a.csv", [row(), row(ndc="00000000002")]))
+    assert day.isoformat() == "2026-12-02" and len(rows) == 2
+
+
+@pytest.mark.parametrize("bad", ["2026-12-02", "12/2/2026", "12-02-2026", "13/45/2026", "02/30/2026", "", "Dec 2 2026"])
+def test_other_date_formats_are_an_error_not_a_guess(bad: str, tmp_path: Path) -> None:
+    with pytest.raises(BuildError, match="As of Date"):
+        read_newest_week(write_csv(tmp_path / "a.csv", [row(), row(as_of=bad)]))
+
+
+def test_short_row_without_a_date_is_an_error(tmp_path: Path) -> None:
+    p = tmp_path / "a.csv"
+    p.write_text(csv_text([row()]) + "ONLY A NAME,00000000009\n", encoding="utf-8")
+    with pytest.raises(BuildError, match="As of Date"):
+        read_newest_week(p)
+
+
+# --- prices ------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["", "  ", "abc", "-1.5", "0", "0.00000", "1e3", "NaN", "inf", "1,5", "$1.20", None])
+def test_blank_and_non_numeric_prices_are_skipped_not_fatal(text: str | None) -> None:
+    assert parse_price(text) is None
+    assert agg([row(price=text or ""), row(name="OTHER 5 MG TABLET", ndc="00000000002")]) == agg([row(name="OTHER 5 MG TABLET", ndc="00000000002")])
+
+
+def test_a_drug_with_only_bad_prices_is_left_out() -> None:
+    assert agg([row(price="n/a")]) == []
+
+
+def test_price_parses() -> None:
+    assert parse_price(" 0.04 ") == 0.04
+    assert parse_price("12") == 12.0
+
+
+def test_median_of_an_odd_and_an_even_number_of_prices() -> None:
+    odd = agg([row(price="1"), row(price="9", ndc="00000000002"), row(price="3", ndc="00000000003")])
+    assert odd[0]["p"] == 3.0
+    even = agg([row(price="1"), row(price="2", ndc="00000000002")])
+    assert even[0]["p"] == 1.5
+
+
+def test_price_is_rounded_to_five_decimals() -> None:
+    out = agg([row(price="0.123456789"), row(price="0.123456789", ndc="00000000002")])
+    assert out[0]["p"] == 0.12346
+
+
+# --- grouping ----------------------------------------------------------------------------------------------------
+
+
+def test_names_are_grouped_after_whitespace_collapse_and_upper_case() -> None:
+    out = agg([row(name="Acyclovir  5%   Ointment", price="1"), row(name=" ACYCLOVIR 5% OINTMENT ", price="3", ndc="00000000002")])
+    assert len(out) == 1 and out[0]["n"] == "ACYCLOVIR 5% OINTMENT" and out[0]["p"] == 2.0
+
+
+def test_blank_name_is_skipped() -> None:
+    assert agg([row(name="   ")]) == []
+
+
+def test_two_rows_same_name_different_units_use_the_most_common_unit_only() -> None:
+    out = agg([row(unit="GM", price="1"), row(unit="GM", price="3", ndc="00000000002"), row(unit="ML", price="100", ndc="00000000003")])
+    assert out[0]["u"] == "GM" and out[0]["p"] == 2.0, "the per-mL price must not enter a per-GM median"
+    assert out[0]["ndc"] == "00000000001"
+
+
+def test_unit_tie_goes_to_the_alphabetically_first_unit_whatever_the_row_order() -> None:
+    a = agg([row(unit="ML", price="100"), row(unit="GM", price="1", ndc="00000000002")])
+    b = agg([row(unit="GM", price="1", ndc="00000000002"), row(unit="ML", price="100")])
+    assert a == b and a[0]["u"] == "GM" and a[0]["p"] == 1.0
+
+
+def test_class_and_otc_ties_are_deterministic() -> None:
+    a = agg([row(cls="B-ANDA", otc="Y"), row(cls="B", otc="N", ndc="00000000002")])
+    b = agg([row(cls="B", otc="N", ndc="00000000002"), row(cls="B-ANDA", otc="Y")])
+    assert a == b and a[0]["t"] == "B" and a[0]["otc"] is False
+
+
+def test_class_majority_wins() -> None:
+    out = agg([row(cls="G"), row(cls="G", ndc="00000000002"), row(cls="B", ndc="00000000003")])
+    assert out[0]["t"] == "G"
+
+
+def test_otc_is_true_only_for_Y() -> None:
+    assert agg([row(otc="Y")])[0]["otc"] is True
+    assert agg([row(otc="N")])[0]["otc"] is False
+    assert agg([row(otc="")])[0]["otc"] is False
+
+
+def test_brand_with_a_blank_generic_price_gets_null() -> None:
+    out = agg([row(cls="B", gp="")])
+    assert out[0]["gp"] is None
+
+
+def test_generic_price_is_the_median_of_the_rows_that_have_one() -> None:
+    out = agg([row(cls="B", gp="2"), row(cls="B", gp="", ndc="00000000002"), row(cls="B", gp="4", ndc="00000000003"), row(cls="B", gp="oops", ndc="00000000004")])
+    assert out[0]["gp"] == 3.0
+
+
+def test_duplicate_ndcs_do_not_break_and_the_first_sorted_ndc_is_used() -> None:
+    out = agg([row(ndc="00000000009"), row(ndc="00000000009"), row(ndc="00000000003")])
+    assert out[0]["ndc"] == "00000000003" and out[0]["p"] == 1.0
+
+
+@pytest.mark.parametrize("ndc", ["", "123", "0000000000a", "000000000012", " "])
+def test_rows_with_a_bad_ndc_are_skipped(ndc: str) -> None:
+    assert agg([row(ndc=ndc)]) == []
+
+
+def test_unknown_unit_or_class_fails_loudly() -> None:
+    with pytest.raises(BuildError, match="Pricing Unit"):
+        agg([row(unit="TAB")])
+    with pytest.raises(BuildError, match="Classification"):
+        agg([row(cls="X")])
+
+
+def test_unknown_unit_in_an_old_week_does_not_matter(tmp_path: Path) -> None:
+    p = write_csv(tmp_path / "a.csv", [row(unit="TAB", as_of="01/01/2026"), *many_drugs(3)])
+    assert len(build_data(p, min_drugs=1)["drugs"]) == 3
+
+
+def test_b_bio_is_accepted() -> None:
+    assert agg([row(cls="B-BIO")])[0]["t"] == "B-BIO"
+
+
+def test_only_the_newest_week_is_kept(tmp_path: Path) -> None:
+    rows = [row(name="OLD ONLY 1 MG TABLET", as_of="11/25/2026"), row(name="NEW 1 MG TABLET", as_of="12/02/2026")]
+    data = build_data(write_csv(tmp_path / "a.csv", rows), min_drugs=1)
+    assert [d["n"] for d in data["drugs"]] == ["NEW 1 MG TABLET"]
+    assert data["as_of"] == "2026-12-02"
+
+
+# --- the fail-loud guard (rule 4) ----------------------------------------------------------------------------------
+
+
+def test_exactly_the_minimum_passes_and_one_below_fails(tmp_path: Path) -> None:
+    assert build_data(write_csv(tmp_path / "ok.csv", many_drugs(MIN_DRUGS)))["count"] == 1000
+    with pytest.raises(BuildError, match="999 drugs.*at least 1000"):
+        build_data(write_csv(tmp_path / "low.csv", many_drugs(MIN_DRUGS - 1)))
+
+
+def test_the_minimum_counts_drugs_not_rows(tmp_path: Path) -> None:
+    rows = [row(ndc=f"{i:011d}") for i in range(1, 1500)]  # 1,499 rows, one drug
+    with pytest.raises(BuildError, match="only 1 drugs"):
+        build_data(write_csv(tmp_path / "a.csv", rows))
+
+
+def test_missing_column_is_an_error(tmp_path: Path) -> None:
+    for gone in HEADER:
+        if gone in ("Effective Date", "Pharmacy Type Indicator", "Explanation Code", "Corresponding Generic Drug Effective Date"):
+            continue  # columns the build does not read
+        i = HEADER.index(gone)
+        p = write_csv(tmp_path / "a.csv", [[v for j, v in enumerate(row()) if j != i]], [h for h in HEADER if h != gone])
+        with pytest.raises(BuildError, match=f"missing columns: {gone}"):
+            read_newest_week(p)
+
+
+def test_empty_file_header_only_and_garbage(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.csv"
+    empty.write_text("", encoding="utf-8")
+    with pytest.raises(BuildError, match="missing columns"):
+        read_newest_week(empty)
+    with pytest.raises(BuildError, match="no data rows"):
+        read_newest_week(write_csv(tmp_path / "h.csv", []))
+    junk = tmp_path / "junk.csv"
+    junk.write_bytes(b"\xff\xfe\x00bad\x80\x81" * 50)
+    with pytest.raises(BuildError):
+        read_newest_week(junk)
+    html = tmp_path / "err.csv"
+    html.write_text("<html><body>Service unavailable</body></html>", encoding="utf-8")
+    with pytest.raises(BuildError, match="missing columns"):
+        read_newest_week(html)
+
+
+def test_missing_file_is_an_error(tmp_path: Path) -> None:
+    with pytest.raises(BuildError, match="could not read"):
+        read_newest_week(tmp_path / "nope.csv")
+
+
+def test_bom_and_crlf_are_fine(tmp_path: Path) -> None:
+    p = tmp_path / "a.csv"
+    p.write_bytes(b"\xef\xbb\xbf" + csv_text([row()]).replace("\n", "\r\n").encode())
+    assert read_newest_week(p)[1][0]["NDC Description"] == "DRUG A 10 MG TABLET"
+
+
+# --- real CMS rows ---------------------------------------------------------------------------------------------------
+
+
+def test_real_excerpt_matches_an_independent_calculation() -> None:
+    path = FIXTURES / "nadac_excerpt.csv"
+    data = build_data(path, min_drugs=1)
+    assert data["as_of"] == "2026-12-02" and data["count"] == 10
+    validate_drugs(data)
+    with path.open(encoding="utf-8", newline="") as f:
+        raw = [r for r in csv.DictReader(f) if r["As of Date"] == "12/02/2026"]
+    by = {d["n"]: d for d in data["drugs"]}
+    acy = [float(r["NADAC Per Unit"]) for r in raw if r["NDC Description"] == "ACYCLOVIR 5% OINTMENT"]
+    assert by["ACYCLOVIR 5% OINTMENT"]["p"] == round(statistics.median(acy), 5)
+    assert by["BILDYOS 60 MG/ML SYRINGE"]["t"] == "B-BIO"
+    assert by["ADVAIR HFA 115-21 MCG INHALER"]["gp"] == 20.67371  # the only non-blank generic price among its rows
+    assert by["BENZOYL PEROXIDE 5% WASH"]["u"] == "GM"  # 2 GM rows, 2 mL rows: the tie goes to GM
+
+
+def test_older_weeks_in_the_excerpt_do_not_leak_into_prices() -> None:
+    _, rows = read_newest_week(FIXTURES / "nadac_excerpt.csv")
+    assert {r["As of Date"] for r in rows} == {"12/02/2026"}
+
+
+# --- the written file --------------------------------------------------------------------------------------------------
+
+
+def test_rendered_file_is_valid_json_one_drug_per_line_and_round_trips(tmp_path: Path) -> None:
+    data = build_data(FIXTURES / "nadac_excerpt.csv", min_drugs=1)
+    text = render(data)
+    assert json.loads(text) == data
+    assert text.count("\n") == len(data["drugs"]) + 7
+    assert text.endswith("}\n")
+
+
+def test_a_realistic_size_file_is_far_under_500kb_gzipped() -> None:
+    drugs = [
+        {"n": f"SOME FAIRLY LONG DRUG NAME {i} 10 MG/5 ML ORAL SOLUTION", "u": "ML", "p": 0.12345 + i / 1000, "t": "G", "otc": False, "gp": None, "ndc": f"{i:011d}"}
+        for i in range(1, 9001)
+    ]
+    text = render({"as_of": "2026-12-02", "source": "CMS NADAC", "count": len(drugs), "drugs": drugs})
+    assert len(gzip.compress(text.encode())) < 500_000

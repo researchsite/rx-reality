@@ -134,6 +134,13 @@ test('validateDrugs rejects every malformed shape with a plain message', () => {
   bad((f) => { f.drugs[0] = null; }, /not an object/);
 });
 
+test('validateDrugs accepts the B-BIO class that the real CMS file contains', () => {
+  const f = JSON.parse(JSON.stringify(FIXTURE));
+  f.drugs[0].t = 'B-BIO';
+  assert.doesNotThrow(() => RX.validateDrugs(f));
+  assert.ok(RX.TYPE_LABELS['B-BIO']);
+});
+
 test('safeUrl accepts only http(s); clean strips invisible characters', () => {
   assert.ok(RX.safeUrl('https://www.goodrx.com/eliquis'));
   assert.equal(RX.safeUrl('javascript:alert(1)'), null);

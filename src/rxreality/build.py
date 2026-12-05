@@ -1,0 +1,200 @@
+"""Turn the CMS NADAC CSV into the compact `drugs.json` described in docs/drugs-schema.md.
+
+The CSV holds every weekly `As of Date` of the year (over a million rows); only the newest week is kept.
+Failures raise BuildError; nothing is written to the output unless every check passed (AGENTS.md rule 4).
+"""
+
+import csv
+import json
+import os
+import re
+import statistics
+import tempfile
+import time
+from collections import Counter, defaultdict
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+from rxreality.errors import BuildError
+from rxreality.sources import cms
+from rxreality.validate import TYPES, UNITS, validate_drugs
+
+MIN_DRUGS = 1000
+REPLACE_TRIES = 10
+SOURCE = "CMS NADAC"
+REQUIRED_COLUMNS = (
+    "NDC Description",
+    "NDC",
+    "NADAC Per Unit",
+    "Pricing Unit",
+    "OTC",
+    "Classification for Rate Setting",
+    "Corresponding Generic Drug NADAC Per Unit",
+    "As of Date",
+)
+_DATE = re.compile(r"\d{2}/\d{2}/\d{4}")
+_PRICE = re.compile(r"\d+(\.\d+)?")
+_NDC = re.compile(r"\d{11}")
+
+# One kept CSV row: (unit, price, classification, otc, generic price or None, ndc)
+Row = tuple[str, float, str, bool, float | None, str]
+
+
+def parse_as_of(text: str | None) -> date:
+    """CMS writes MM/DD/YYYY. Any other shape is an error, never a guess."""
+    if text is None or not _DATE.fullmatch(text.strip()):
+        raise BuildError(f"As of Date is not MM/DD/YYYY: {text!r}")
+    try:
+        return datetime.strptime(text.strip(), "%m/%d/%Y").date()
+    except ValueError:
+        raise BuildError(f"As of Date is not a real date: {text!r}") from None
+
+
+def parse_price(text: str | None) -> float | None:
+    """A positive decimal number, or None for blank, text, zero, negative and anything else."""
+    if text is None or not _PRICE.fullmatch(text.strip()):
+        return None
+    value = float(text)
+    return value if value > 0 else None
+
+
+def group_name(description: str) -> str:
+    return " ".join(description.split()).upper()
+
+
+def _most_common(values: list[str]) -> str:
+    """Most frequent value; a tie goes to the alphabetically first one, so two runs on one file agree."""
+    counts = Counter(values)
+    top = max(counts.values())
+    return min(v for v, c in counts.items() if c == top)
+
+
+def read_newest_week(csv_path: Path) -> tuple[date, list[dict[str, str]]]:
+    """Stream the CSV; return the newest As of Date and that week's rows. Old weeks are dropped as they are read."""
+    newest: date | None = None
+    rows: list[dict[str, str]] = []
+    try:
+        with csv_path.open(newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f)
+            missing = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
+            if missing:
+                raise BuildError("the CSV is missing columns: " + ", ".join(missing))
+            for row in reader:
+                day = parse_as_of(row["As of Date"])
+                if newest is None or day > newest:
+                    newest, rows = day, []
+                if day == newest:
+                    rows.append(row)
+    except (csv.Error, UnicodeDecodeError) as e:
+        raise BuildError(f"the CSV is malformed: {e}") from e
+    except OSError as e:
+        raise BuildError(f"could not read the CSV: {e}") from e
+    if newest is None:
+        raise BuildError("the CSV has no data rows")
+    return newest, rows
+
+
+def _keep(row: dict[str, str]) -> tuple[str, Row] | None:
+    """(group name, kept row) for a usable row; None for a blank name, blank/non-numeric price or a bad NDC."""
+    name = group_name(row["NDC Description"] or "")
+    price = parse_price(row["NADAC Per Unit"])
+    ndc = (row["NDC"] or "").strip()
+    if not name or price is None or not _NDC.fullmatch(ndc):
+        return None
+    unit = (row["Pricing Unit"] or "").strip()
+    if unit not in UNITS:
+        raise BuildError(f"unknown Pricing Unit {unit!r} for {name!r}")
+    cls = (row["Classification for Rate Setting"] or "").strip()
+    if cls not in TYPES:
+        raise BuildError(f"unknown Classification for Rate Setting {cls!r} for {name!r}")
+    otc = (row["OTC"] or "").strip() == "Y"
+    return name, (unit, price, cls, otc, parse_price(row["Corresponding Generic Drug NADAC Per Unit"]), ndc)
+
+
+def aggregate(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """One entry per drug name. A name sold in more than one unit is priced in its most common unit only,
+    so a median never mixes per-GM and per-mL prices; ties between units, classes or OTC flags are
+    decided alphabetically (the same file always gives the same output)."""
+    groups: dict[str, list[Row]] = defaultdict(list)
+    for r in rows:
+        kept = _keep(r)
+        if kept:
+            groups[kept[0]].append(kept[1])
+    drugs: list[dict[str, Any]] = []
+    for name in sorted(groups):
+        unit = _most_common([r[0] for r in groups[name]])
+        same = [r for r in groups[name] if r[0] == unit]
+        generic = [r[4] for r in same if r[4] is not None]
+        drugs.append(
+            {
+                "n": name,
+                "u": unit,
+                "p": round(statistics.median(r[1] for r in same), 5),
+                "t": _most_common([r[2] for r in same]),
+                "otc": _most_common(["Y" if r[3] else "N" for r in same]) == "Y",
+                "gp": round(statistics.median(generic), 5) if generic else None,
+                "ndc": min(r[5] for r in same),
+            }
+        )
+    return drugs
+
+
+def build_data(csv_path: Path, min_drugs: int = MIN_DRUGS) -> dict[str, Any]:
+    """The full drugs.json object for a CSV, validated, or a BuildError."""
+    as_of, rows = read_newest_week(csv_path)
+    drugs = aggregate(rows)
+    if len(drugs) < min_drugs:
+        raise BuildError(f"only {len(drugs)} drugs in the newest week ({as_of.isoformat()}); at least {min_drugs} are required")
+    data = {"as_of": as_of.isoformat(), "source": SOURCE, "count": len(drugs), "drugs": drugs}
+    validate_drugs(data)
+    return data
+
+
+def render(data: dict[str, Any]) -> str:
+    """Valid JSON with one drug per line, so a weekly refresh is a readable git diff."""
+    head = {k: data[k] for k in ("as_of", "source", "count")}
+    lines = ",\n".join("    " + json.dumps(d, separators=(", ", ": "), ensure_ascii=False) for d in data["drugs"])
+    return json.dumps(head, indent=2)[:-2] + ',\n  "drugs": [\n' + lines + "\n  ]\n}\n"
+
+
+def _replace(tmp: str, out: Path) -> None:
+    """os.replace, retried briefly: on Windows it fails with PermissionError while another writer is replacing the same file."""
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(tmp, out)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+def write_atomic(out: Path, text: str) -> None:
+    """Write to a temp file in the same folder, then replace: a reader or a second writer never sees half a file."""
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=out.name + ".", suffix=".tmp")
+    except OSError as e:
+        raise BuildError(f"could not write {out}: {e}") from e
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        _replace(tmp, out)
+    except OSError as e:
+        raise BuildError(f"could not write {out}: {e}") from e
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def build_nadac(out: Path, csv_path: Path | None = None, min_drugs: int = MIN_DRUGS) -> dict[str, Any]:
+    """Download (unless `csv_path` is given), aggregate, validate, write. Returns the data written."""
+    if csv_path is not None:
+        data = build_data(csv_path, min_drugs)
+    else:
+        with tempfile.TemporaryDirectory(prefix="nadac-") as tmp:
+            downloaded = Path(tmp) / "nadac.csv"
+            cms.fetch_latest_csv(downloaded)
+            data = build_data(downloaded, min_drugs)
+    write_atomic(out, render(data))
+    return data
