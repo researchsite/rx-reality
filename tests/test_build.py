@@ -61,8 +61,36 @@ def test_other_date_formats_are_an_error_not_a_guess(bad: str, tmp_path: Path) -
 def test_short_row_without_a_date_is_an_error(tmp_path: Path) -> None:
     p = tmp_path / "a.csv"
     p.write_text(csv_text([row()]) + "ONLY A NAME,00000000009\n", encoding="utf-8")
-    with pytest.raises(BuildError, match="As of Date"):
+    with pytest.raises(BuildError, match="wrong number of cells"):
         read_newest_week(p)
+
+
+def test_a_row_missing_only_its_last_cell_is_rejected_but_a_blank_cell_is_fine(tmp_path: Path) -> None:
+    """A truncated download can cut the last cell of a row yet keep As of Date earlier on the row: that must fail, an explicit blank must not."""
+    full = csv_text([row(gp="1.5"), row(ndc="00000000002", gp="")])
+    ok = tmp_path / "ok.csv"
+    ok.write_text(full, encoding="utf-8")
+    assert len(read_newest_week(ok)[1]) == 2
+    lines = full.splitlines()
+    short = [*lines[:2], lines[2].rsplit(",", 1)[0]]          # the last row loses its final cell (and the comma before it)
+    cut = tmp_path / "cut.csv"
+    cut.write_text("\n".join(short) + "\n", encoding="utf-8")
+    with pytest.raises(BuildError, match="line 3.*wrong number of cells"):
+        read_newest_week(cut)
+
+
+def test_a_row_with_an_extra_cell_is_rejected(tmp_path: Path) -> None:
+    p = tmp_path / "extra.csv"
+    p.write_text(csv_text([row()]).rstrip("\n") + ",surprise\n", encoding="utf-8")
+    with pytest.raises(BuildError, match="wrong number of cells"):
+        read_newest_week(p)
+
+
+def test_a_truncated_row_cannot_pass_the_drug_guard_and_replace_the_file(tmp_path: Path) -> None:
+    p = tmp_path / "trunc.csv"
+    p.write_text(csv_text(many_drugs(1000)).rstrip("\n").rsplit(",", 1)[0] + "\n", encoding="utf-8")   # a download cut in the middle of the final row
+    with pytest.raises(BuildError, match="wrong number of cells"):
+        build_data(p)
 
 
 # --- prices ------------------------------------------------------------------------------------------------------

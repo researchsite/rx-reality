@@ -8,7 +8,7 @@ Why: the page is built for a person standing at a pharmacy counter, but many peo
 
 | Way | For | How |
 |---|---|---|
-| **`document.modelContext`** (WebMCP, Chrome 149+ origin trial) | A browser agent | The site's nav script (`rw-nav.js`) registers its shell tools (`search_rawweights`, `get_navigation`, `get_footer_links`, `get_page_sections`) and, from `window.RW_PAGE_TOOLS`, the ten tools below. `rx-webmcp.js` also registers any that are missing when the page finishes loading. Nothing to configure. |
+| **`document.modelContext`** (WebMCP, a Chrome origin trial; earlier builds exposed it as `navigator.modelContext`, and the page registers on whichever exists) | A browser agent | The site's nav script (`rw-nav.js`) registers its shell tools (`search_rawweights`, `get_navigation`, `get_footer_links`, `get_page_sections`) and, from `window.RW_PAGE_TOOLS`, the ten tools below. `rx-webmcp.js` also registers any that are missing when the page finishes loading. Nothing to configure. |
 | **`window.RxReality.call(name, args)`** | An agent that drives the page without WebMCP (Playwright, a bookmarklet, a test) | Returns a Promise of the same object. `window.RxReality.tools` lists the tools. |
 | **`webmcp-tools.json`** | An agent that only reads files | `https://rawweights.com/rx-reality/webmcp-tools.json`: names, descriptions and JSON Schemas. It is generated from the code and a test fails if it is stale. |
 
@@ -20,7 +20,9 @@ The tools wait for the price file to load, so calling one at page start is fine.
 - **An unclear medicine is never guessed.** If a name fits several rows (for example "acyclovir": cream, ointment, tablets), the tool returns `ambiguous: true` and the `candidates`; the agent must ask the person and call again with the full name.
 - **Quantities are strict.** A whole number from 1 to 9999 in the medicine's own unit (EA tablets/units, GM grams, ML millilitres). `0`, `-5`, `1.5`, `"1e3"` and `10000` are errors, not silently changed. If `quantity` is omitted the unit's default is used and the answer says `quantity_was_defaulted: true`: ask the person for the real amount.
 - **A tube or a pen is not 1 gram.** In `rx_price_prescription` a quantity counted in a package (tube, bottle, box, kit, pump) for a per-gram or per-mL medicine comes back as `needs_quantity`, never priced as 1.
+- **Sample data is said in words.** When the page is showing its labelled sample file, every answer carries `sample_data: true` and its `message` starts with "SAMPLE DATA: these are illustrative numbers, not real prices."
 - **Not advice.** NADAC is what pharmacies pay on average, not a retail price, and the page is not medical, insurance or legal advice. Say so when you present a price.
+- **A tool never throws.** Whatever you pass (even a value that cannot be turned into text) comes back as `{ error, message }`; `RxReality.call` resolves with it.
 - **Answers are plain objects.** Each has a `message` (Markdown, ready to show the person) and structured fields. Failures return `{ error, message }`.
 
 ## The tools
@@ -79,7 +81,7 @@ Plain-English meaning of a term the page uses (NADAC, generic, prior authorizati
 ### `rx_price_prescription`
 Price every line of a prescription **you have already read** (for example from a photo, with your own vision).
 
-Input: `medicines[]` (up to 10), each `{ drug_name (required), strength, form, quantity, quantity_unit }`, copied as printed.
+Input: `medicines[]` (up to 10), each `{ drug_name (required), strength, form, quantity, quantity_unit }`, copied as printed. Write `quantity_unit: "count"` when the number is a plain count (for example `#90`); **if the unit is missing the line comes back as `needs_quantity`**, because 30 could be tablets, grams or a tube.
 
 Each line comes back with a `status`:
 
@@ -87,10 +89,11 @@ Each line comes back with a `status`:
 |---|---|
 | `priced` | one clear match and a quantity that fits the price unit; includes the price |
 | `needs_quantity` | one match, but the quantity is missing or counts something else (for example `1 tube` for a per-gram cream); `note` says what to ask |
-| `choose` | several strengths or forms match (or no exact one); `candidates[]` to ask the person about |
+| `choose` | several strengths or forms match, or the match needed the strength or form you gave to be dropped (a "capsule" request that only finds a tablet); `candidates[]` to ask the person about |
+| `unreadable` | the line has no usable `drug_name`; `note` names the line number |
 | `not_found` | nothing in the NADAC file matches |
 
-`totals_for_priced_lines` adds up only the priced lines (rows rounded to the cent, so the totals always add up).
+Every input line is accounted for: `lines_given`, one entry per line (with its `line` number), and `lines_ignored_over_limit` for lines beyond ten. `totals_for_priced_lines` adds up only the priced lines (each rounded to the cent by the same function the page uses, so the totals always add up) and has `partial: true` whenever any line is not priced: say "partial" when you quote it.
 
 Example line: `{ "drug_name": "Acyclovir", "strength": "5%", "form": "ointment", "quantity": 30, "quantity_unit": "g" }` is `priced` (30 grams); the same with `"quantity": 1, "quantity_unit": "tube"` is `needs_quantity`.
 
@@ -128,7 +131,7 @@ The page's tools do not make network requests, use storage or cookies, or report
 
 ## Limits
 
-- Needs a browser that supports WebMCP for `document.modelContext`; `window.RxReality.call` works anywhere the page runs.
+- Needs a browser that supports WebMCP (check developer.chrome.com for the Chrome version and flag: the entry point moved from `navigator.modelContext` to `document.modelContext` between builds, and the page handles both); `window.RxReality.call` works anywhere the page runs.
 - The tool results are about medicines in the CMS NADAC file (retail pharmacies). Mail-order specialty drugs and hospital-given drugs may be missing.
 - The reject-code table is a starting set. An unknown message is reported as unknown.
 - Matching "other forms" uses the first word of the name, so unrelated products can share it. Check strength and form.

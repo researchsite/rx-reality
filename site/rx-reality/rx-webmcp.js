@@ -21,7 +21,7 @@
     tools: RX.agentManifest(),
     call: function (name, args) {
       if (!Object.prototype.hasOwnProperty.call(byName, name)) return Promise.resolve({ error: 'Unknown tool: ' + String(name).slice(0, 60), tools: RX.AGENT_TOOL_NAMES });
-      return Promise.resolve(byName[name].execute(args || {}));
+      return new Promise(function (resolve) { resolve(byName[name].execute(args || {})); });   // a throw inside is a rejection, never an exception out of call()
     }
   };
 
@@ -30,7 +30,12 @@
   function registerMissing() {
     var mc = document.modelContext || (navigator && navigator.modelContext);
     if (!mc || typeof mc.registerTool !== 'function') return;
-    tools.forEach(function (t) { try { mc.registerTool(t); } catch (e) { /* already registered */ } });
+    tools.forEach(function (t) {
+      try {
+        var r = mc.registerTool(t);
+        if (r && typeof r.catch === 'function') r.catch(function () { /* already registered: registerTool rejects instead of throwing */ });
+      } catch (e) { /* already registered */ }
+    });
   }
   window.addEventListener('load', registerMissing);
 })();

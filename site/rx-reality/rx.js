@@ -99,7 +99,10 @@
     return { wholesale: wholesale, fairCash: wholesale * MARGIN_MULTIPLIER + DISPENSING_FEE };
   }
 
-  function money(n) { return '$' + Number(n).toFixed(2); }
+  // One conversion to whole cents, used for the card, every line and every total, so a shown amount and a sum of shown amounts always agree.
+  function toCents(n) { return Math.round(Number(n) * 100); }
+  function centsText(c) { return '$' + (c / 100).toFixed(2); }
+  function money(n) { return centsText(toCents(n)); }
 
   function unitInfo(unit) { return UNIT_PRESETS[unit] || UNIT_PRESETS.EA; }
 
@@ -347,18 +350,28 @@
     ].filter(Boolean).join('\n');
   }
 
-  // Is the model's reply fit to show? Returns {ok:true, text} or {ok:false, why}. It must keep the medicine name, must not state a price,
-  // and must be a sensible length. Anything else is dropped and the page keeps the template.
-  function aiReplyOk(raw, drug) {
+  // Spelled-out numbers other than "one": a price can be written without a digit ("fifty a month").
+  var NUMBER_WORDS = /\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|dozen|half|double|triple)\b/;
+
+  // Is the model's reply fit to show? Returns {ok:true, text} or {ok:false, why}.
+  // The page cannot check what a model says about money, so it allows no number at all that it did not give: the only digits a reply may
+  // contain are those of the medicine's own name, the quantity it was asked about and the person's own note (ctx = {qty, note}).
+  // No spelled-out number either. Anything else is dropped and the page keeps the template.
+  function aiReplyOk(raw, drug, ctx) {
     var text = cleanBlock(raw);
     if (text.length > AI_REPLY_MAX) return { ok: false, why: 'The model wrote far more than a short message.' };
     if (text.length < AI_REPLY_MIN) return { ok: false, why: 'The model returned nothing usable.' };
     var name = clean(drug.n).toLowerCase();
     if (text.toLowerCase().indexOf(name) === -1) return { ok: false, why: 'The model changed the medicine name.' };
     if (text.indexOf(NAME_SLOT) === -1) return { ok: false, why: 'The model dropped the greeting.' };
-    // Rule 7: no price, however it is written. The medicine's own name is taken out first: it contains digits ("5 MG").
-    var rest = text.toLowerCase().split(name).join(' ');
+    var rest = text.toLowerCase().split(name).join(' ');        // the medicine's own name contains digits ("5 MG")
     if (PRICE_WORDS.test(rest)) return { ok: false, why: 'The model mentioned a price, which it must not do.' };
+    var allowed = String((ctx && ctx.qty) || '') + ' ' + String((ctx && ctx.note) || '');
+    var allowedNumbers = allowed.match(/\d+(?:\.\d+)?/g) || [];
+    var numbers = rest.replace(/(\d),(?=\d{3}\b)/g, '$1').match(/\d+(?:\.\d+)?/g) || [];
+    if (numbers.some(function (n) { return allowedNumbers.indexOf(n) === -1; }) || NUMBER_WORDS.test(rest)) {
+      return { ok: false, why: 'The model used a number the page cannot check, so the standard message stays.' };
+    }
     return { ok: true, text: text };
   }
 
@@ -490,8 +503,10 @@
     var matches = DENIALS.filter(function (d) {
       return d.codes.some(function (c) { return codes.indexOf(c) !== -1; }) || d.words.some(function (w) { return w.test(text); });
     });
-    // A coverage problem for the PERSON outranks "the drug is not covered": both can match the same words.
-    if (matches.some(function (d) { return d.id === 'coverage'; })) matches = matches.filter(function (d) { return d.id !== 'not-covered'; });
+    // A coverage problem for the PERSON outranks "the drug is not covered" when both only matched the same WORDS. Code 70 is explicit: it stays.
+    if (matches.some(function (d) { return d.id === 'coverage'; })) {
+      matches = matches.filter(function (d) { return d.id !== 'not-covered' || d.codes.some(function (c) { return codes.indexOf(c) !== -1; }); });
+    }
     return { empty: false, matches: matches, codes: codes };
   }
 
@@ -525,7 +540,7 @@
       'strength: for example "20 mg" ("" if not shown).',
       'form: tablet, capsule, cream, ointment, patch, inhaler and so on ("" if not shown).',
       'quantity: the amount to dispense, the number after "Disp", "Dispense", "Qty" or "#" (0 if not shown).',
-      'quantity_unit: what that number counts, exactly as printed, for example "tablets", "g", "mL", "tube", "pen" ("" if not shown).',
+      'quantity_unit: what that number counts, exactly as printed, for example "tablets", "g", "mL", "tube", "pen". When the number is a plain count with no unit word (for example "#90" or "Qty 30") write "count". Use "" only if you cannot tell.',
       'days_supply: the days supply (0 if not shown).',
       'directions: the directions, the "Sig", in a few words ("" if not shown).',
       'Never include a patient name, a doctor name, an address, a date of birth or an ID number.'
@@ -601,7 +616,7 @@
       return message ? { medicine: typeof r.medicine === 'string' ? clean(r.medicine).slice(0, 80) : '', message: message } : null;
     }).filter(Boolean);
     if (!items.length) return { ok: false, why: 'No rejection message was found in the photo.' };
-    return { ok: true, items: items };
+    return { ok: true, items: items, skipped: Math.min(list.length, SCAN_ITEMS_MAX) - items.length };
   }
 
   // Words for matching: lower case, "20mg" -> "20 mg", plural -> singular ("tablets" -> "tablet").
@@ -618,14 +633,14 @@
     });
   }
 
-  // What a prescription's quantity counts: a plain count (tablets, patches, units), grams, millilitres, a device that is one priced piece (inhaler, pen,
+  // What a prescription's quantity counts: a plain count (tablets, patches, units, or the word "count"), unknown (no unit was given: never assumed), grams, millilitres, a device that is one priced piece (inhaler, pen,
   // vial), or any other package (bottle, box, tube, pack, kit, pump: how many pieces or doses are in it is not known).
   function unitKind(text) {
     var t = clean(text).toLowerCase().replace(/\./g, '');
-    if (!t) return 'count';
+    if (!t) return 'unknown';
     if (/^(?:g|gm|gms|gram|grams)$/.test(t)) return 'gram';
     if (/^(?:ml|mls|milliliters?|millilitres?|cc)$/.test(t)) return 'ml';
-    if (/^(?:tabs?|tablets?|caps?|capsules?|patch(?:es)?|each|ea|units?|pills?|counts?|ct|doses?|softgels?)$/.test(t)) return 'count';
+    if (/^(?:tabs?|tablets?|caps?|capsules?|patch(?:es)?|each|ea|units?|pills?|counts?|ct|doses?|softgels?|#)$/.test(t)) return 'count';
     if (/^(?:inhalers?|pens?|vials?)$/.test(t)) return 'device';
     return 'package';
   }
@@ -636,6 +651,7 @@
   function scanQuantity(drug, scan) {
     if (scan.quantity === null || scan.quantity === undefined) return { qty: null, note: 'The prescription gave no quantity, so set it yourself.' };
     var kind = unitKind(scan.quantityUnit);
+    if (kind === 'unknown') return { qty: null, note: 'The prescription gave ' + scan.quantity + ' without saying what it counts (tablets, grams, a tube?). Type the real amount in ' + unitInfo(drug.u).label + ' yourself.' };
     var fits = drug.u === 'EA' ? (kind === 'count' || kind === 'device') : drug.u === 'GM' ? kind === 'gram' : kind === 'ml';
     if (fits) return { qty: scan.quantity, note: '' };
     var per = drug.u === 'EA' ? 'piece (tablet, capsule, patch or one device)' : drug.u === 'GM' ? 'gram' : 'millilitre';
@@ -645,16 +661,26 @@
 
   // Candidate medicines for a scan, most specific first: name + strength + form, then name + strength, then the name alone.
   // The person picks one; nothing is selected for them.
+  var FORM_ALIAS = { tablet: 'tab', capsule: 'cap', caplet: 'tab' };   // the file writes TAB and CAP as often as TABLET and CAPSULE
+
   function matchScan(drugs, scan) {
     var first = scan.drug.split(/\s+/)[0];            // "Atorvastatin Calcium" -> "Atorvastatin": the file often leaves the salt out
-    var tries = [[scan.drug, scan.strength, scan.form], [scan.drug, scan.strength], [first, scan.strength, scan.form], [first, scan.strength], [scan.drug], [first]];
+    var formWords = scan.form ? scanWords(scan.form) : '';
+    var formWord = has(FORM_ALIAS, formWords) ? FORM_ALIAS[formWords] : scan.form;
+    var tries = [
+      { name: scan.drug, strength: true, form: true }, { name: scan.drug, strength: true, form: false },
+      { name: first, strength: true, form: true }, { name: first, strength: true, form: false },
+      { name: scan.drug, strength: false, form: false }, { name: first, strength: false, form: false }
+    ];
     var seen = {};
     for (var i = 0; i < tries.length; i++) {
-      var q = scanWords(tries[i].join(' '));
+      var t = tries[i];
+      var q = scanWords([t.name, t.strength ? scan.strength : '', t.form ? formWord : ''].join(' '));
       if (!q || seen[q]) continue;
       seen[q] = true;
       var found = rankSearch(drugs, q, Infinity).filter(function (d) { return numbersAgree(q, d.n); }).slice(0, 5);
-      if (found.length) return { query: q, matches: found, exact: !!scan.strength && i <= 3 };
+      // "exact" = the strength AND, when the prescription gave one, the form were both part of the query that matched.
+      if (found.length) return { query: q, matches: found, exact: !!scan.strength && t.strength && (!scan.form || t.form) };
     }
     return { query: scanWords(scan.drug), matches: [], exact: false };
   }
@@ -691,6 +717,9 @@
     'reject-code': { label: 'Reject code', plain: 'A short number the insurance computer sends back to the pharmacy to say why it did not pay, for example 75. The pharmacist can read it to you.' },
     'safety-check': { label: 'Safety check (DUR)', plain: 'A check the pharmacy computer runs for problems such as two medicines that clash. It is not about money.' }
   };
+
+  var KIND_TERM = { G: 'generic', B: 'brand', 'B-ANDA': 'brand-generic', 'B-BIO': 'biologic' };
+  var UNIT_TERM = { EA: 'unit-ea', GM: 'unit-gm', ML: 'unit-ml' };
 
   function termHelp(key) { return has(GLOSSARY, key) ? GLOSSARY[key] : null; }
 
@@ -744,18 +773,16 @@
   function listSetQty(list, drug, qty) {
     return list.map(function (x) { return x.drug === drug ? { drug: drug, qty: cleanQty(qty, drug.u) } : x; });
   }
-  function cents(n) { return Math.round(n * 100); }
-  function dollars(c) { return '$' + (c / 100).toFixed(2); }
   function listView(list) {
     var wholesale = 0, fair = 0;
     var rows = list.map(function (x) {
       var p = calcPrices(x.drug.p, x.qty);
-      var w = cents(p.wholesale), f = cents(p.fairCash);
+      var w = toCents(p.wholesale), f = toCents(p.fairCash);
       wholesale += w;
       fair += f;
-      return { drug: x.drug, name: clean(x.drug.n), qty: x.qty, unit: x.drug.u, unitLabel: unitInfo(x.drug.u).label, perUnit: unitPrice(x.drug.p) + ' / ' + x.drug.u, wholesale: dollars(w), fairCash: dollars(f) };
+      return { drug: x.drug, name: clean(x.drug.n), qty: x.qty, unit: x.drug.u, unitLabel: unitInfo(x.drug.u).label, perUnit: unitPrice(x.drug.p) + ' / ' + x.drug.u, wholesale: centsText(w), fairCash: centsText(f) };
     });
-    return { rows: rows, count: rows.length, wholesale: dollars(wholesale), fairCash: dollars(fair), full: rows.length >= LIST_MAX };
+    return { rows: rows, count: rows.length, wholesale: centsText(wholesale), fairCash: centsText(fair), full: rows.length >= LIST_MAX };
   }
   // The text of the Copy button, built from the same view the page draws (rule 9).
   function listText(view, asOf) {
@@ -789,7 +816,7 @@
     if (!q) return { status: 'none', candidates: [], total: 0 };
     var exact = drugs.filter(function (d) { return clean(d.n).toLowerCase() === q; });
     if (exact.length === 1) return { status: 'one', drug: exact[0], candidates: exact, total: 1 };
-    var found = rankSearch(drugs, q, Infinity);
+    var found = rankSearch(drugs, q, Infinity).filter(function (d) { return numbersAgree(q, d.n); });   // "warfarin 5" is not WARFARIN 15 MG
     if (found.length === 1) return { status: 'one', drug: found[0], candidates: found, total: 1 };
     return { status: found.length ? 'many' : 'none', candidates: found.slice(0, 8), total: found.length };
   }
@@ -800,7 +827,7 @@
     var out = {
       medicine: m.name, quantity: m.qty, unit: m.unit, unit_label: m.unitLabel, per_unit_text: m.perUnit,
       wholesale_total: m.wholesale, fair_cash_total: m.fairCash,
-      wholesale_number: Number(p.wholesale.toFixed(2)), fair_cash_number: Number(p.fairCash.toFixed(2)),
+      wholesale_number: toCents(p.wholesale) / 100, fair_cash_number: toCents(p.fairCash) / 100,
       formula: FORMULA_TEXT, as_of: asOf, source: source,
       note: 'NADAC is what pharmacies pay on average, not a retail price. The fair cash target is a starting point for a conversation, not a quote.'
     };
@@ -828,19 +855,26 @@
   // host: {whenReady() -> Promise<data>, getList(), setList(list), showTab(id), showMedicine(drug, qty)}. It is looked up at call time because the
   // page may still be starting when the tools are declared.
   function agentTools(getHost) {
+    var SAMPLE_WORDS = 'SAMPLE DATA: these are illustrative numbers, not real prices. ';
     function guarded(run) {
       return function (args) {
         var host = getHost();
         if (!host || typeof host.whenReady !== 'function') return agentFail('The RxReality page is still starting. Try again in a moment.');
         return host.whenReady().then(function (data) {
-          try { return run(host, data, args && typeof args === 'object' ? args : {}); } catch (e) { return agentFail('The tool failed: ' + clean(e && e.message)); }
+          var out;
+          try { out = run(host, data, args && typeof args === 'object' ? args : {}); } catch (e) { return agentFail('The tool failed: ' + clean(e && e.message)); }
+          if (out && typeof out === 'object' && /^SAMPLE/.test(String(data.source))) {   // rule 12: a page showing sample data says so in words, and so does an agent's answer
+            out.sample_data = true;
+            if (typeof out.message === 'string') out.message = SAMPLE_WORDS + out.message;
+          }
+          return out;
         }, function () { return agentFail('The NADAC price file could not be loaded, so nothing can be priced right now.'); });
       };
     }
     var str = function (description) { return { type: 'string', description: description }; };
     var reasons = Object.keys(PLAYBOOKS);
 
-    return [
+    var tools = [
       {
         name: 'rx_page_info',
         description: 'What RxReality is, which NADAC date the prices come from, how prices are worked out, and which tools exist. Call this first when you need the date, the formula or the limits to quote them.',
@@ -866,14 +900,13 @@
           unit: { type: 'string', enum: ['any', 'EA', 'GM', 'ML'], description: 'Optional filter by pricing unit.' }
         }, required: ['query'], additionalProperties: false },
         execute: guarded(function (host, data, a) {
-          var view = searchView(data.drugs, a.query, { type: a.brand_or_generic === 'generic' ? 'G' : a.brand_or_generic === 'brand' ? 'B' : 'all', unit: has(UNIT_PRESETS, a.unit) ? a.unit : 'all' });
           var limit = Math.min(parseQty(a.limit) || 10, AGENT_LIMIT_MAX);
           var rows = rankSearch(data.drugs, a.query, Infinity).filter(function (d) {
             var okType = a.brand_or_generic === 'generic' ? d.t === 'G' : a.brand_or_generic === 'brand' ? d.t !== 'G' : true;
             return okType && (!has(UNIT_PRESETS, a.unit) || d.u === a.unit);
           });
           var shown = rows.slice(0, limit).map(drugSummary);
-          return { query: clean(a.query), as_of: data.as_of, total_matches: view.total, returned: shown.length, results: shown,
+          return { query: clean(a.query), as_of: data.as_of, total_matches: rows.length, returned: shown.length, results: shown,
             message: shown.length ? shown.length + ' of ' + rows.length + ' matches (NADAC as of ' + data.as_of + '):\n' + shown.map(function (r) { return '- ' + r.name + ' (' + r.per_unit_text + ')'; }).join('\n') : 'No medicine matches "' + clean(a.query) + '".' };
         })
       },
@@ -949,16 +982,19 @@
         description: 'Price every line of a prescription YOU have already read (for example from a photo with your own vision). Pass each line as drug_name, strength, form, quantity and quantity_unit exactly as printed. Each line comes back as priced (one clear match and a quantity that fits the price unit), needs_quantity (e.g. "1 tube" for a per-gram medicine), choose (several matches) or not_found. Nothing is guessed. The totals cover only the priced lines.',
         inputSchema: { type: 'object', properties: { medicines: { type: 'array', maxItems: AGENT_PRESCRIPTION_MAX, items: { type: 'object', properties: {
           drug_name: str('Medicine as printed.'), strength: str('e.g. "20 mg" (optional).'), form: str('tablet, capsule, ointment, patch ... (optional).'),
-          quantity: { type: 'integer', minimum: 1, maximum: MAX_QTY, description: 'The number after Disp / Qty / #.' }, quantity_unit: str('What the number counts, as printed: tablets, g, mL, tube, pen ... (optional).') }, required: ['drug_name'] } } }, required: ['medicines'], additionalProperties: false },
+          quantity: { type: 'integer', minimum: 1, maximum: MAX_QTY, description: 'The number after Disp / Qty / #.' }, quantity_unit: str('What the number counts, as printed: tablets, g, mL, tube, pen ... Write "count" for a plain count. If it is missing the line comes back as needs_quantity.') }, required: ['drug_name'] } } }, required: ['medicines'], additionalProperties: false },
         execute: guarded(function (host, data, a) {
-          var parsed = parseScan({ medicines: Array.isArray(a.medicines) ? a.medicines : [] });
-          if (!parsed.ok) return agentFail(parsed.why + ' Pass at least one line with a drug_name.');
+          var input = Array.isArray(a.medicines) ? a.medicines : [];
+          var considered = input.slice(0, AGENT_PRESCRIPTION_MAX);
+          var readable = considered.map(oneScanItem);
+          if (!readable.some(Boolean)) return agentFail('No line has a usable drug_name. Pass at least one line with a drug_name.');
           var priced = [];
-          var lines = parsed.items.map(function (item) {
+          var lines = readable.map(function (item, idx) {
+            if (!item) return { line: idx + 1, status: 'unreadable', note: 'Line ' + (idx + 1) + ' has no usable drug_name: correct it and call again.' };
             var m = matchScan(data.drugs, item);
-            var line = { read_as: [item.drug, item.strength, item.form].filter(Boolean).join(' '), quantity_read: item.quantity, quantity_unit_read: item.quantityUnit };
+            var line = { line: idx + 1, read_as: [item.drug, item.strength, item.form].filter(Boolean).join(' '), quantity_read: item.quantity, quantity_unit_read: item.quantityUnit };
             if (!m.matches.length) return Object.assign(line, { status: 'not_found', note: 'Nothing in the NADAC file matches "' + m.query + '".' });
-            if (!(m.matches.length === 1 && m.exact)) return Object.assign(line, { status: 'choose', note: m.exact ? 'Several strengths or forms match: ask the person which one.' : 'No exact strength or form match: ask the person which one.', candidates: m.matches.map(drugSummary) });
+            if (!(m.matches.length === 1 && m.exact)) return Object.assign(line, { status: 'choose', note: m.exact ? 'Several strengths or forms match: ask the person which one.' : 'No exact match for the strength and form given: ask the person which one.', candidates: m.matches.map(drugSummary) });
             var d = m.matches[0], q = scanQuantity(d, item);
             line.medicine = clean(d.n);
             if (!q.qty) return Object.assign(line, { status: 'needs_quantity', note: q.note, per_unit_text: unitPrice(d.p) + ' / ' + d.u });
@@ -967,9 +1003,13 @@
           });
           var view = listView(priced);
           var counts = lines.reduce(function (c, l) { c[l.status] = (c[l.status] || 0) + 1; return c; }, {});
-          return { as_of: data.as_of, lines: lines, counts: counts, totals_for_priced_lines: { count: view.count, wholesale: view.wholesale, fair_cash: view.fairCash },
-            message: lines.map(function (l) { return '- ' + (l.medicine || l.read_as) + ': ' + (l.status === 'priced' ? l.quantity + ' ' + l.unit + ', pharmacy pays ' + l.wholesale_total + ', fair cash ' + l.fair_cash_total : l.status + ' (' + l.note + ')'); }).join('\n') +
-              (view.count ? '\nTotal for ' + view.count + ' priced line' + (view.count === 1 ? '' : 's') + ': wholesale ' + view.wholesale + ', fair cash ' + view.fairCash + '.' : '') };
+          var ignored = input.length - considered.length;
+          var partial = view.count < input.length;
+          return { as_of: data.as_of, lines: lines, counts: counts, lines_given: input.length, lines_ignored_over_limit: ignored,
+            totals_for_priced_lines: { count: view.count, wholesale: view.wholesale, fair_cash: view.fairCash, partial: partial },
+            message: lines.map(function (l) { return '- ' + (l.medicine || l.read_as || 'line ' + l.line) + ': ' + (l.status === 'priced' ? l.quantity + ' ' + l.unit + ', pharmacy pays ' + l.wholesale_total + ', fair cash ' + l.fair_cash_total : l.status + ' (' + l.note + ')'); }).join('\n') +
+              (ignored ? '\n' + ignored + ' more line' + (ignored === 1 ? ' was' : 's were') + ' ignored: at most ' + AGENT_PRESCRIPTION_MAX + ' per call.' : '') +
+              (view.count ? '\nTotal for ' + view.count + ' of ' + input.length + ' line' + (input.length === 1 ? '' : 's') + (partial ? ' (PARTIAL: the other lines are not priced yet)' : '') + ': wholesale ' + view.wholesale + ', fair cash ' + view.fairCash + '.' : '') };
         })
       },
       {
@@ -1024,6 +1064,15 @@
         })
       }
     ];
+    // Whatever a caller passes in, a tool answers with an object (never a thrown error, never a rejected promise).
+    return tools.map(function (t) {
+      var run = t.execute;
+      t.execute = function (args) {
+        try { return Promise.resolve(run(args)).catch(function (e) { return agentFail('The tool failed: ' + clean(e && e.message)); }); }
+        catch (e) { return Promise.resolve(agentFail('The tool failed: ' + clean(e && e.message))); }
+      };
+      return t;
+    });
   }
 
   var AGENT_TOOL_NAMES = ['rx_page_info', 'rx_search_medicines', 'rx_price', 'rx_other_forms', 'rx_explain_insurance_message', 'rx_get_scripts', 'rx_explain_term', 'rx_price_prescription', 'rx_my_list', 'rx_show'];
@@ -1063,7 +1112,7 @@
     costPlusTerm: costPlusTerm, DENIALS: DENIALS, DENIAL_EXAMPLES: DENIAL_EXAMPLES, explainDenial: explainDenial,
     scanQuantity: scanQuantity, unitKind: unitKind, SCAN_SCHEMA: SCAN_SCHEMA, SCAN_ITEMS_MAX: SCAN_ITEMS_MAX,
     DENIAL_SCAN_SCHEMA: DENIAL_SCAN_SCHEMA, SAMPLE_REJECTIONS: SAMPLE_REJECTIONS, denialScanPrompt: denialScanPrompt, parseDenialScan: parseDenialScan,
-    GLOSSARY: GLOSSARY, termHelp: termHelp, TAB_IDS: TAB_IDS, parseMode: parseMode, isModeHash: isModeHash, buildHash: buildHash,
+    GLOSSARY: GLOSSARY, KIND_TERM: KIND_TERM, UNIT_TERM: UNIT_TERM, termHelp: termHelp, TAB_IDS: TAB_IDS, parseMode: parseMode, isModeHash: isModeHash, buildHash: buildHash,
     LIST_MAX: LIST_MAX, listAdd: listAdd, listRemove: listRemove, listSetQty: listSetQty, listView: listView, listText: listText, SAMPLE_SCAN: SAMPLE_SCAN, scanPrompt: scanPrompt, parseScan: parseScan, matchScan: matchScan, scanWords: scanWords,
     resolveMedicine: resolveMedicine, agentTools: agentTools, agentManifest: agentManifest, AGENT_TOOL_NAMES: AGENT_TOOL_NAMES, FORMULA_TEXT: FORMULA_TEXT,
     reasonKey: reasonKey, handoff: handoff, copyText: copyText,

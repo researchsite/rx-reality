@@ -443,12 +443,6 @@ test('aiReplyOk rejects an over-long reply (never a cut one) and the name check 
   assert.equal(RX.aiReplyOk(lead + 'a'.repeat(1201 - lead.length), d).ok, false, 'one over');
 });
 
-test('aiReplyOk never lets markup through as anything but text (a string is returned, nothing is parsed)', () => {
-  const d = plain('SAFE 1 MG TABLET');
-  const r = RX.aiReplyOk('<img src=x onerror=alert(1)> Hi Dr. [NAME], SAFE 1 MG TABLET please', d);
-  assert.equal(typeof r.text, 'string');
-});
-
 test('fillDoctorName puts the name in after the model answered, and falls back to [Name]', () => {
   assert.equal(RX.fillDoctorName('Hi Dr. [NAME], and again [NAME]', 'Lee'), 'Hi Dr. Lee, and again Lee');
   assert.equal(RX.fillDoctorName('Hi Dr. [NAME],', ''), 'Hi Dr. [Name],');
@@ -461,23 +455,6 @@ test('cleanBlock keeps paragraphs, drops control and bidi characters and collaps
 });
 
 // ---- Review round 1 of the page: tests that failed before the fixes -------------------------------------------------
-
-test('aiReplyOk rejects prices written without a currency sign, percentages, cents, and replies that lost the [NAME] slot', () => {
-  const d = byName('ELIQUIS 5 MG TABLET');
-  const ok = 'Hi Dr. [NAME], could you renew ELIQUIS 5 MG TABLET for 60 tablets? Thank you.';
-  assert.equal(RX.aiReplyOk(ok, d).ok, true, 'a quantity is not a price');
-  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], my cost for ELIQUIS 5 MG TABLET (60 tablets) is high, could we find a cheaper option?', d).ok, true, 'a cost word next to a quantity is fine');
-  [
-    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET costs about 40 cents a pill.',
-    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is a 90% saving for me, please renew.',
-    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is only twenty bucks for me, please renew.',
-    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is ten percent cheaper there, please renew.',
-    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET is only 5.00 for 30, please renew it.',
-    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET costs 450 a month, please renew it.',
-    'Hi Dr. Smith, please renew ELIQUIS 5 MG TABLET for me. Thank you very much.',
-    'Hi Dr. [Name], please renew ELIQUIS 5 MG TABLET for me. Thank you very much.'
-  ].forEach((t) => assert.equal(RX.aiReplyOk(t, d).ok, false, t));
-});
 
 test('replacement patterns in a name ($&, $1, $`) are plain text in every script and prompt', () => {
   const d = byName('LISINOPRIL 10 MG TABLET');
@@ -563,11 +540,6 @@ test('handoff: a drug whose first word has no letters or digits gets no GoodRx l
   assert.equal(RX.handoff(plain('(()) 5% BAG'), 'prior-auth', '').goodRx, null);
   assert.equal(RX.handoff(plain('+ ODD'), 'prior-auth', '').goodRx, null);
   assert.ok(RX.handoff(plain('DEXTROSE 5% BAG'), 'prior-auth', '').goodRx);
-});
-
-test('aiReplyOk: a cost word next to weeks of refills is not a price', () => {
-  const d = byName('LISINOPRIL 10 MG TABLET');
-  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], my cost for LISINOPRIL 10 MG TABLET over 2 weeks of refills is a worry, could we talk?', d).ok, true);
 });
 
 test('parseQty: whole numbers from 1 are used (clamped to 9999); empty, 0, negative, text and non-finite mean keep the priced quantity', () => {
@@ -918,33 +890,6 @@ test('the scan prompt asks for a list, a unit and no names; the schema is a list
   assert.deepEqual(item.required.slice().sort(), Object.keys(item.properties).sort());
 });
 
-test('unitKind and scanQuantity: the number is used only when what it counts agrees with how the medicine is priced', () => {
-  assert.equal(RX.unitKind(''), 'count');
-  assert.equal(RX.unitKind('Tablets'), 'count');
-  assert.equal(RX.unitKind('patches'), 'count');
-  assert.equal(RX.unitKind('g.'), 'gram');
-  assert.equal(RX.unitKind('Grams'), 'gram');
-  assert.equal(RX.unitKind('mL'), 'ml');
-  assert.equal(RX.unitKind('tube'), 'package');
-  assert.equal(RX.unitKind('pen'), 'device');
-  assert.equal(RX.unitKind('Inhaler'), 'device');
-  assert.equal(RX.unitKind('bottle'), 'package');
-  const ea = byName('LISINOPRIL 10 MG TABLET'), gm = byName('ACYCLOVIR 5% OINTMENT'), ml = byName('OZEMPIC 0.25-0.5 MG/DOSE PEN');
-  assert.deepEqual(RX.scanQuantity(ea, { quantity: 90, quantityUnit: 'tablets' }), { qty: 90, note: '' });
-  assert.deepEqual(RX.scanQuantity(ea, { quantity: 90, quantityUnit: '' }), { qty: 90, note: '' });
-  assert.equal(RX.scanQuantity(ea, { quantity: 1, quantityUnit: 'inhaler' }).qty, 1, 'one inhaler is priced per each');
-  ['bottle', 'boxes', 'tube', 'pack', 'mg', 'oz', 'bottles of 100', 'kit', 'pump', 'syringe', 'cartridge'].forEach((u) => assert.equal(RX.scanQuantity(ea, { quantity: 2, quantityUnit: u }).qty, null, u + ' is not a number of tablets'));
-  assert.equal(RX.scanQuantity(ea, { quantity: 30, quantityUnit: 'g' }).qty, null, 'grams for a tablet make no sense');
-  assert.equal(RX.scanQuantity(gm, { quantity: 30, quantityUnit: 'g' }).qty, 30, '30 g of ointment is 30 grams');
-  assert.equal(RX.scanQuantity(gm, { quantity: 1, quantityUnit: 'tube' }).qty, null, 'a tube is not 1 gram');
-  assert.match(RX.scanQuantity(gm, { quantity: 1, quantityUnit: 'tube' }).note, /1 tube.*per gram/);
-  assert.equal(RX.scanQuantity(gm, { quantity: 30, quantityUnit: '' }).qty, null, 'no unit for a cream: ask');
-  assert.equal(RX.scanQuantity(ml, { quantity: 3, quantityUnit: 'mL' }).qty, 3);
-  assert.equal(RX.scanQuantity(ml, { quantity: 1, quantityUnit: 'pen' }).qty, null);
-  assert.match(RX.scanQuantity(ea, { quantity: null }).note, /no quantity/);
-  assert.equal(RX.scanQuantity(ea, {}).qty, null);
-});
-
 test('the built-in sample prescription (rule 12): its answer matches the text printed on the image and finds drugs in the sample and the real file', () => {
   const svg = SRC('sample-prescription.svg');
   assert.ok(/SAMPLE PRESCRIPTION/.test(svg), 'the image says it is a sample');
@@ -1263,4 +1208,210 @@ test('the tools never reach the network and never store anything: their source h
   const block = src.slice(start, end);
   assert.ok(block.length > 3000);
   ['fetch(', 'XMLHttpRequest', 'localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'setTimeout', 'setInterval', 'sendBeacon', 'WebSocket'].forEach((w) => assert.ok(!block.includes(w), w));
+});
+
+// ---- Review round (CodeRabbit CLI, 25 findings): tests for each fix. See docs/review-findings.md -------------------------------
+
+test('F22 aiReplyOk: a reworded message may contain no number the page did not give (digit or spelled out)', () => {
+  const d = byName('ELIQUIS 5 MG TABLET');
+  const ctx = { qty: 60, note: 'I take 2 other pills' };
+  const ok = (t) => RX.aiReplyOk(t, d, ctx).ok;
+  assert.equal(ok('Hi Dr. [NAME], could you renew ELIQUIS 5 MG TABLET for 60 tablets? Thank you.'), true, 'the quantity asked about');
+  assert.equal(ok('Hi Dr. [NAME], I also take 2 other pills; could you renew ELIQUIS 5 MG TABLET please?'), true, 'a number from the person\'s own note');
+  assert.equal(ok('Hi Dr. [NAME], my cost for ELIQUIS 5 MG TABLET is high, could we find a cheaper option?'), true, 'no number at all');
+  [
+    'Hi Dr. [NAME], the pharmacy wants 450 for the ELIQUIS 5 MG TABLET refill, can you help?',
+    'Hi Dr. [NAME], ELIQUIS 5 MG TABLET costs fifty a month, can you help please?',
+    'Hi Dr. [NAME], please renew ELIQUIS 5 MG TABLET for 90 tablets, thank you.',
+    'Hi Dr. [NAME], please renew ELIQUIS 5 MG TABLET for two weeks, thank you.',
+    'Hi Dr. [NAME], please renew ELIQUIS 5 MG TABLET, around a hundred would help.',
+    'Hi Dr. [NAME], please renew ELIQUIS 5 MG TABLET, it is $450 for me.',
+    'Hi Dr. [NAME], please renew ELIQUIS 5 MG TABLET, it is ten percent cheaper there.'
+  ].forEach((t) => assert.equal(ok(t), false, t));
+  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], please renew ELIQUIS 5 MG TABLET for 60 tablets.', d).ok, false, 'no context: no number is allowed');
+  assert.equal(RX.aiReplyOk('Hi Dr. [NAME], please renew ELIQUIS 5 MG TABLET for 1,000 tablets.', d, { qty: 1000 }).ok, true, 'a thousands separator is read as the same number');
+});
+
+test('F22 aiReplyOk: markup is returned as plain text, never parsed', () => {
+  const d = plain('SAFE 1 MG TABLET');
+  const r = RX.aiReplyOk('<img src=x onerror=alert> Hi Dr. [NAME], SAFE 1 MG TABLET please', d, {});
+  assert.equal(r.ok, true);
+  assert.equal(typeof r.text, 'string');
+  assert.ok(r.text.includes('<img'));
+});
+
+test('F2 unitKind and scanQuantity: a quantity with no unit is never assumed to be a count; "count" and tablets are', () => {
+  assert.equal(RX.unitKind(''), 'unknown');
+  assert.equal(RX.unitKind('   '), 'unknown');
+  assert.equal(RX.unitKind('count'), 'count');
+  assert.equal(RX.unitKind('#'), 'count');
+  assert.equal(RX.unitKind('Tablets'), 'count');
+  assert.equal(RX.unitKind('patches'), 'count');
+  assert.equal(RX.unitKind('g.'), 'gram');
+  assert.equal(RX.unitKind('mL'), 'ml');
+  assert.equal(RX.unitKind('tube'), 'package');
+  assert.equal(RX.unitKind('pen'), 'device');
+  assert.equal(RX.unitKind('Inhaler'), 'device');
+  const ea = byName('LISINOPRIL 10 MG TABLET'), gm = byName('ACYCLOVIR 5% OINTMENT'), ml = byName('OZEMPIC 0.25-0.5 MG/DOSE PEN');
+  assert.deepEqual(RX.scanQuantity(ea, { quantity: 90, quantityUnit: 'tablets' }), { qty: 90, note: '' });
+  assert.deepEqual(RX.scanQuantity(ea, { quantity: 90, quantityUnit: 'count' }), { qty: 90, note: '' });
+  const noUnit = RX.scanQuantity(ea, { quantity: 30, quantityUnit: '' });
+  assert.equal(noUnit.qty, null, 'EA with no stated unit: ask');
+  assert.match(noUnit.note, /without saying what it counts/);
+  assert.equal(RX.scanQuantity(ea, { quantity: 30 }).qty, null, 'a missing unit field is the same');
+  assert.equal(RX.scanQuantity(gm, { quantity: 30, quantityUnit: '' }).qty, null);
+  assert.equal(RX.scanQuantity(ea, { quantity: 1, quantityUnit: 'inhaler' }).qty, 1, 'one inhaler is priced per each');
+  ['bottle', 'boxes', 'tube', 'pack', 'mg', 'oz', 'bottles of 100', 'kit', 'pump', 'syringe', 'cartridge', 'g'].forEach((u) => assert.equal(RX.scanQuantity(ea, { quantity: 2, quantityUnit: u }).qty, null, u + ' is not a number of tablets'));
+  assert.equal(RX.scanQuantity(gm, { quantity: 30, quantityUnit: 'g' }).qty, 30);
+  assert.equal(RX.scanQuantity(gm, { quantity: 1, quantityUnit: 'tube' }).qty, null);
+  assert.match(RX.scanQuantity(gm, { quantity: 1, quantityUnit: 'tube' }).note, /1 tube.*per gram/);
+  assert.equal(RX.scanQuantity(ml, { quantity: 3, quantityUnit: 'mL' }).qty, 3);
+  assert.equal(RX.scanQuantity(ml, { quantity: 1, quantityUnit: 'pen' }).qty, null);
+  assert.match(RX.scanQuantity(ea, { quantity: null }).note, /no quantity/);
+  assert.equal(RX.scanQuantity(ea, {}).qty, null);
+  assert.match(RX.scanPrompt(), /write "count"/);
+});
+
+test('F2 rx_price_prescription: a quantity with no unit is needs_quantity, an explicit count is priced', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_price_prescription', { medicines: [
+    { drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30 },
+    { drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets' }
+  ] });
+  assert.deepEqual(r.lines.map((l) => l.status), ['needs_quantity', 'priced']);
+});
+
+test('F5 matchScan: dropping the form the prescription gave is not an exact match; a unique match that keeps it is', () => {
+  const tablet = [plain('WARFARIN 5 MG TABLET')];
+  const dropped = RX.matchScan(tablet, { drug: 'Warfarin', strength: '5 mg', form: 'capsule' });
+  assert.equal(dropped.matches.length, 1, 'the tablet is kept as a candidate');
+  assert.equal(dropped.exact, false, 'but it is not called exact');
+  const kept = RX.matchScan(tablet, { drug: 'Warfarin', strength: '5 mg', form: 'tablet' });
+  assert.equal(kept.exact, true);
+  assert.equal(RX.matchScan([plain('AMLODIPINE BESYLATE 5 MG TAB')], { drug: 'Amlodipine besylate', strength: '5 mg', form: 'tablet' }).exact, true, 'TAB is a tablet');
+  assert.equal(RX.matchScan([plain('FLUOXETINE 20 MG CAP')], { drug: 'Fluoxetine', strength: '20 mg', form: 'capsules' }).exact, true, 'CAP is a capsule');
+  assert.equal(RX.matchScan(tablet, { drug: 'Warfarin', strength: '5 mg', form: '' }).exact, true, 'no form given: the strength decides');
+});
+
+test('F5 rx_price_prescription: a form the file does not have comes back as choose, never priced', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_price_prescription', { medicines: [{ drug_name: 'Lisinopril', strength: '10 mg', form: 'capsule', quantity: 30, quantity_unit: 'tablets' }] });
+  assert.equal(r.lines[0].status, 'choose');
+  assert.equal(r.lines[0].candidates.length, 1);
+  assert.equal(r.lines[0].wholesale_total, undefined);
+});
+
+test('F6 one rounding: the card, each line and the sum of lines agree for a half-cent price', () => {
+  const half = Object.assign(plain('HALF CENT'), { p: 2.675 });
+  assert.equal(RX.money(2.675), '$2.68');
+  const card = RX.cardModel(half, 1);
+  const v = RX.listView([{ drug: half, qty: 1 }]);
+  assert.equal(card.wholesale, v.rows[0].wholesale);
+  assert.equal(v.wholesale, card.wholesale);
+});
+
+test('F6 rx_price_prescription: line price and subtotal use the same cents', async () => {
+  const h = agentHost({ whenReady: () => Promise.resolve(Object.assign({}, FIXTURE, { drugs: FIXTURE.drugs.concat([Object.assign(plain('HALFCENT 1 MG TABLET'), { p: 2.675 })]), count: FIXTURE.count + 1 })) });
+  const r = await h.call('rx_price_prescription', { medicines: [{ drug_name: 'HALFCENT 1 MG TABLET', strength: '1 mg', form: 'tablet', quantity: 1, quantity_unit: 'tablets' }] });
+  assert.equal(r.lines[0].wholesale_total, '$2.68');
+  assert.equal(r.totals_for_priced_lines.wholesale, '$2.68');
+  assert.equal(r.lines[0].wholesale_number, 2.68);
+});
+
+test('F11 resolveMedicine: a partial name that finds one row of ANOTHER strength is not that medicine', () => {
+  const rows = [plain('WARFARIN 15 MG TABLET')];
+  assert.equal(RX.resolveMedicine(rows, 'warfarin 5').status, 'none');
+  assert.equal(RX.resolveMedicine(rows, 'warfarin 15').status, 'one');
+  assert.equal(RX.resolveMedicine(rows, 'warfarin').status, 'one', 'no number in the question: any single row fits');
+  assert.equal(RX.resolveMedicine([plain('X 2.5 MG'), plain('X 25 MG')], 'x 2.5').status, 'one');
+});
+
+test('F11 rx_price: warfarin 5 is not priced as the only 15 mg row', async () => {
+  const h = agentHost({ whenReady: () => Promise.resolve(Object.assign({}, FIXTURE, { drugs: FIXTURE.drugs.concat([plain('WARFARIN 15 MG TABLET')]), count: FIXTURE.count + 1 })) });
+  const r = await h.call('rx_price', { medicine: 'warfarin 5', quantity: 30 });
+  assert.match(r.error, /No medicine/);
+  assert.equal(r.wholesale_total, undefined);
+});
+
+test('F4 rx_search_medicines: total_matches is the number of rows it can return, with the filters applied', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_search_medicines', { query: 'acyclovir', unit: 'GM' });
+  assert.equal(r.total_matches, 2);
+  assert.equal(r.results.length, 2);
+  const lim = await h.call('rx_search_medicines', { query: 'acyclovir', limit: 1 });
+  assert.equal(lim.total_matches, 3);
+  assert.equal(lim.returned, 1);
+});
+
+test('F13 rx_price_prescription: every input line is accounted for; a blank line is reported and the total is marked partial', async () => {
+  const h = agentHost();
+  const r = await h.call('rx_price_prescription', { medicines: [
+    { drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets' },
+    { drug_name: '   ', quantity: 5 },
+    null
+  ] });
+  assert.deepEqual(r.lines.map((l) => l.status), ['priced', 'unreadable', 'unreadable']);
+  assert.equal(r.lines_given, 3);
+  assert.equal(r.totals_for_priced_lines.partial, true);
+  assert.match(r.lines[1].note, /Line 2/);
+  assert.match(r.message, /1 of 3 lines.*PARTIAL/);
+  const all = await h.call('rx_price_prescription', { medicines: [{ drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets' }] });
+  assert.equal(all.totals_for_priced_lines.partial, false);
+  const over = await h.call('rx_price_prescription', { medicines: Array.from({ length: 12 }, () => ({ drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets' })) });
+  assert.equal(over.lines.length, 10);
+  assert.equal(over.lines_ignored_over_limit, 2);
+  assert.equal(over.totals_for_priced_lines.partial, true);
+  assert.match((await h.call('rx_price_prescription', { medicines: [{ drug_name: ' ' }] })).error, /No line has a usable drug_name/);
+});
+
+test('F14 explainDenial: reject 65 and 70 keep both explanations; the same words alone keep only the coverage one', () => {
+  const ids = (t) => RX.explainDenial(t).matches.map((m) => m.id).sort();
+  assert.deepEqual(ids('Reject 65 and 70'), ['coverage', 'not-covered']);
+  assert.deepEqual(ids('Reject 65, 70: patient not covered'), ['coverage', 'not-covered']);
+  assert.deepEqual(ids('Patient is not covered'), ['coverage']);
+  assert.deepEqual(ids('70'), ['not-covered']);
+});
+
+test('F12 parseDenialScan reports how many lines were left out', () => {
+  const r = RX.parseDenialScan({ rejections: [{ medicine: 'A', message: 'Reject 75' }, { medicine: 'B', message: '' }, null] });
+  assert.equal(r.ok, true);
+  assert.equal(r.items.length, 1);
+  assert.equal(r.skipped, 2);
+  assert.equal(RX.parseDenialScan({ rejections: [{ message: 'Reject 79' }] }).skipped, 0);
+  assert.equal(RX.parseScan({ medicines: [{ drug_name: 'A' }, { drug_name: '' }, { drug_name: 'C' }] }).skipped, 1);
+});
+
+test('F10 every tool answers with an object even when its input is hostile: nothing throws, nothing rejects', async () => {
+  const h = agentHost();
+  const evil = { toString() { throw new Error('boom'); } };
+  const hostile = [undefined, null, 5, 'text', [], evil, { term: evil, message: evil, medicine: evil, query: evil, medicines: evil, action: evil, tab: evil, reason: evil }];
+  for (const name of RX.AGENT_TOOL_NAMES) {
+    for (const args of hostile) {
+      const r = await h.call(name, args);
+      assert.equal(typeof r, 'object', name);
+      assert.ok(r !== null, name);
+    }
+  }
+  assert.match((await h.call('rx_explain_term', { term: evil })).error || '', /failed/);
+});
+
+test('F23 agent answers about SAMPLE data say so in the message and in a field', async () => {
+  const h = agentHost();            // the fixture is a SAMPLE file
+  const r = await h.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET', quantity: 30 });
+  assert.equal(r.sample_data, true);
+  assert.match(r.message, /^SAMPLE DATA: these are illustrative numbers, not real prices\./);
+  const real = agentHost({ whenReady: () => Promise.resolve(Object.assign({}, FIXTURE, { source: 'CMS NADAC' })) });
+  const q = await real.call('rx_price', { medicine: 'LISINOPRIL 10 MG TABLET', quantity: 30 });
+  assert.equal(q.sample_data, undefined);
+  assert.ok(!/SAMPLE/.test(q.message));
+  for (const [name, args] of [['rx_search_medicines', { query: 'lisinopril' }], ['rx_my_list', { action: 'get' }], ['rx_page_info', {}], ['rx_price_prescription', { medicines: [{ drug_name: 'Lisinopril', strength: '10 mg', quantity: 30, quantity_unit: 'tablets' }] }]]) {
+    assert.match((await h.call(name, args)).message, /^SAMPLE DATA/, name);
+  }
+});
+
+test('F24 the term of every class and unit comes from one table that the page and this test both read', () => {
+  Object.keys(RX.TYPE_LABELS).forEach((t) => assert.ok(RX.termHelp(RX.KIND_TERM[t]), 'class ' + t));
+  Object.keys(RX.UNIT_PRESETS).forEach((u) => assert.ok(RX.termHelp(RX.UNIT_TERM[u]), 'unit ' + u));
+  assert.equal(RX.KIND_TERM['B-BIO'], 'biologic');
+  assert.ok(!/KIND_TERM = \{/.test(SRC('rx-app.js')), 'the page does not keep its own copy');
 });

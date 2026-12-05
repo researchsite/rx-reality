@@ -86,13 +86,18 @@ page ships).
    Applies to: everything in `site/rx-reality/`.
    Why: a medication is health information; a privacy promise that code can break must be tested.
 
-7. **On-device AI never touches a price and is never required.** Chrome's built-in model (`LanguageModel`) may do two things only:
-   reword the doctor message, and read a prescription photo the person chooses, to propose a medicine name, strength, form and quantity.
-   It is off until the person asks. Its output is shown as text and labelled as read or written by the model; for a photo the person must
-   pick the matching medicine before anything is priced, and only the six whitelisted fields of the answer are kept (`RX.parseScan`). The
-   photo is processed on the device: never uploaded, never stored, never shown back. The deterministic path (typing a name, the template,
-   the sample prescription) is always available and is the fallback. No API key, no backend, no bring-your-own-key. The insurance-message
-   explainer (`RX.DENIALS`) is a fixed table, not a model.
+7. **On-device AI never touches a price and is never required.** Chrome's built-in model (`LanguageModel`) may do three things only:
+   reword the doctor message; read a prescription photo the person chooses, to propose medicine names, strengths, forms and quantities; and
+   read a rejection-notice photo the person chooses, to copy out which medicines were rejected and the message printed for each (the person
+   asked for this on 2026-12-05, see `docs/review-findings.md` F9). It is off until the person asks. Its output is shown as text and labelled as
+   read or written by the model. For a photo the person must pick the matching medicine before anything is priced, and only the whitelisted
+   fields of the answer are kept: for a prescription line `drug_name`, `strength`, `form`, `quantity`, `quantity_unit`, `days_supply`,
+   `directions` (`RX.parseScan`); for a rejection `medicine`, `message` (`RX.parseDenialScan`). The model is told to return no names, IDs
+   or amounts. A reworded doctor message may contain no number the page did not give (`RX.aiReplyOk`). The photo is processed on the device:
+   never uploaded, never stored, never shown back. The deterministic path (typing a name or a message, the template, the built-in samples) is
+   always available and is the fallback. No API key, no backend, no bring-your-own-key. The explanation of a rejection comes from a fixed
+   table (`RX.DENIALS`), never from the model. The tools offered to the visitor's own agent (`docs/webmcp.md`) are the page's own arithmetic
+   and tables: they make no request and keep nothing.
    Applies to: `site/rx-reality/`.
    Why: see rule 1; and the page must work for the many people whose browser has no model.
 

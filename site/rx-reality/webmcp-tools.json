@@ -189,7 +189,7 @@
                 },
                 "quantity_unit": {
                   "type": "string",
-                  "description": "What the number counts, as printed: tablets, g, mL, tube, pen ... (optional)."
+                  "description": "What the number counts, as printed: tablets, g, mL, tube, pen ... Write \"count\" for a plain count. If it is missing the line comes back as needs_quantity."
                 }
               },
               "required": [

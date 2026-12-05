@@ -84,6 +84,8 @@ def read_newest_week(csv_path: Path) -> tuple[date, list[dict[str, str]]]:
             if missing:
                 raise BuildError("the CSV is missing columns: " + ", ".join(missing))
             for row in reader:
+                if None in row or any(value is None for value in row.values()):   # DictReader fills a short row with None and files extra cells under None
+                    raise BuildError(f"the CSV row at line {reader.line_num} has the wrong number of cells")
                 day = parse_as_of(row["As of Date"])
                 if newest is None or day > newest:
                     newest, rows = day, []

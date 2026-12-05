@@ -205,3 +205,63 @@ def test_the_costplus_button_copies_the_name_and_says_so() -> None:
     app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
     assert "we copy the name" in html and 'id="rx-costplus-note"' in html
     assert "$('rx-link-costplus').addEventListener('click'" in app and "RX.copyText(term" in app
+
+
+def _function_body(text: str, header: str) -> str:
+    start = text.index(header)
+    return text[start : text.index("\n  }\n", start)]
+
+
+def test_a_scan_card_prices_nothing_until_the_person_has_picked_a_medicine() -> None:
+    """Rule 7: for a photo the person picks the match first. Several matches, or a fallback match, start on a prompt (hand-checked in the browser)."""
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "var needChoice = m.matches.length > 1 || !m.exact;" in app
+    assert "'Choose the matching medicine...'" in app
+    assert "selectBox.value === '' ? null :" in app
+    assert app.count("Pick the matching medicine first.") >= 2     # Add to my list, and What to say at the pharmacy
+
+
+def test_the_price_card_of_a_scan_is_not_opened_without_a_quantity() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "Type the quantity first: the price card uses it." in app
+
+
+def test_lines_the_scan_could_not_read_are_reported_for_both_kinds() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "renderScanItems(parsed.items, r.demo, parsed.skipped)" in app and "renderDenialItems(parsed.items, r.demo, parsed.skipped)" in app
+    assert "could not be read (no ' + what + ')" in app
+
+
+def test_the_agent_is_told_ready_only_after_the_page_drew_the_data() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    ready = _function_body(app, "  function ready(data) {")
+    assert ready.index("render();") < ready.index("resolveReady(data);")
+    assert "rejectReady(); newReady();" in app and app.count("rejectReady(); newReady();") == 2      # a failed load and a failed draw
+
+
+def test_a_sample_run_falls_back_to_its_printed_answer_when_the_model_fails() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "if (sample && !(e && e.name === 'AbortError')) return { demo: true, raw: k.sample };" in app
+
+
+def test_a_clipboard_answer_for_replaced_text_is_ignored() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "if (S.shown[id] !== text) return;" in app
+
+
+def test_bulk_add_reports_added_updated_full_and_needs_attention_separately() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    for word in ("added += 1", "updated += 1", "full += 1", "skipped += 1"):
+        assert word in app, word
+    assert "adders.push(function () { return 'ask'; });" in app          # a line with no match counts as needing attention
+
+
+def test_the_webmcp_file_never_throws_out_of_call_and_handles_duplicate_registration() -> None:
+    text = (PAGE / "rx-webmcp.js").read_text(encoding="utf-8")
+    assert "return new Promise(function (resolve) { resolve(byName[name].execute(args || {})); });" in text
+    assert "r.catch(function ()" in text
+
+
+def test_the_page_uses_the_shared_dispensing_fee_constant_in_its_own_notes() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "RX.DISPENSING_FEE.toFixed(0)" in app and "$6 dispensing" not in app
