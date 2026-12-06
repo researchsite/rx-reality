@@ -25,7 +25,7 @@ How reliable these numbers are: the CodeRabbit row is exact (every finding has i
 | ID | Sev | Where | Finding | Decision | What changed | Test |
 |---|---|---|---|---|---|---|
 | F1 | minor | `docs/webmcp.md` | Wrong Chrome version for `document.modelContext` (it moved from `navigator.modelContext`) | Fixed (hedged) | I cannot check the Chrome release notes from here, so the docs no longer name a version; they say the entry point moved between builds, the page registers on whichever exists, and point to developer.chrome.com | `docs/webmcp.md` read; `rx-webmcp.js` already uses `document.modelContext \|\| navigator.modelContext` |
-| F2 | major | `rx.js` `unitKind` | An omitted `quantity_unit` was treated as a count, so "30" priced 30 pieces | Fixed | `unitKind('')` is `unknown` and never fits; the scan prompt now asks the model to write `count` for a plain number such as `#90`; the agent tool documents it; an unknown unit comes back as `needs_quantity` / the card asks | `F2 unitKind and scanQuantity ...`, `F2 rx_price_prescription ...` |
+| F2 | major | `rx.js` `unitKind` | An omitted `quantity_unit` was treated as a count, so "30" priced 30 pieces | Fixed | `unitKind('')` is `unknown` and never fits; the scan prompt now asks the model to write `count` for a plain number such as `#90`; the agent tool documents it; an unknown unit came back as `needs_quantity` / the card asks. REVISED on the owner's request (2026-12-05): a missing unit now gets a default that is flagged ASSUMED on the page and `quantity_assumed: true` for an agent; only a small number for a gram or mL medicine still asks | `F2 unitKind and scanQuantity ...`, `F2 rx_price_prescription ...` |
 | F3 | major | `rx-app.js` scan card | A fallback candidate list preselected its first option and priced it; "Add everything" could save it | Fixed | Several matches, or a match that needed the strength/form dropped, start on "Choose the matching medicine..." and nothing is priced, added or opened until a choice is made | `test_a_scan_card_prices_nothing_until...`, browser run |
 | F4 | trivial | `rx.js` `rx_search_medicines` | Sorted the same query twice; total came from a different filter | Fixed | One ranked and filtered set; `total_matches` is its length | `F4 rx_search_medicines ...` |
 | F5 | major | `rx.js` `matchScan` | A match that dropped the prescription's form still said `exact: true` | Fixed | `exact` needs the strength and, when given, the form to be in the query that matched; `tablet`/`capsule` match `TAB`/`CAP` in the file so real data still matches | `F5 matchScan ...`, `F5 rx_price_prescription ...` |
@@ -75,6 +75,40 @@ The batch was pasted by the person and fixed on `fix/r2-page` (commit 2ff29f2), 
 Also in this round, from the person: a unitless prescription number now gets a default flagged **ASSUMED** (revises F2: a small bare number for a gram or mL medicine still asks), and WebMCP tools now answer a question such as "What does acyclovir cost?" and read `drugs.json` when the page has not searched (`fix/webmcp-natural-queries`, tests WM1 to WM5).
 
 Honest limit: the CLI reviews of this round were rate-limited, so the stacked branches got their CodeRabbit review on the pull request instead (PR #7).
+
+### R3: CodeRabbit on pull request 7 (`fix/webmcp-natural-queries` against `main`, reviewed commit e56a442), 2026-12-05
+
+25 inline findings: 14 Major, 9 Minor, 1 Trivial, 1 security (Minor). **All 25 valid, all fixed or covered, none rejected.** Tests are named `R3 ...` in `site/tests/rx.test.js`, or are in `tests/`.
+
+| # | Where | Severity | Finding | Decision and change |
+|---|---|---|---|---|
+| 1 | `docs/webmcp.md:11` | Minor | Docs promised per-tool repair that the bridge does not do | Fixed: the doc states the rule (the nav sets `data-rw-nav-init`: then `rx-webmcp.js` registers none; otherwise all ten) |
+| 2 | `docs/webmcp.md:21` | Minor | "No requests" contradicted the `drugs.json` fallback | Fixed: the fallback is stated as the one same-origin read, with no argument in it, in the doc (3 places) and AGENTS.md rule 7 |
+| 3 | `docs/webmcp.md:128` | Minor | Example said the plan wants the doctor's approval | Fixed: the plan decides, the doctor's office sends the request |
+| 4 | `rx-app.js:288` | Major | An assumed amount carried to another medicine without its warning | Fixed: another medicine gets its own default; test pin `test_an_assumed_amount_follows_the_card_not_the_medicine` |
+| 5 | `rx-app.js:453` | Minor | An older Copy failure could replace a newer success | Fixed: one counter per Copy button (`copyPress`) |
+| 6 | `rx-app.js:594` | Major | "See price" on a list row dropped the ASSUMED flag | Fixed: carried through; typing a number still clears it |
+| 7 | `rx-app.js:734` | Major | A scanned notice's script used whichever medicine was open | Fixed: the button looks up the notice's own medicine, the person picks the row, then the script uses that reason |
+| 8 | `rx-app.js:885` | Major | One exact scan match was priced before the person confirmed it | Fixed: every scan card starts on the prompt (rule 7 as written) |
+| 9 | `rx.js:385` | Major | A reply could add a second clinical request | Fixed: the words around the fixed request must be friendly words, the visitor's own note or the medicine name; test `R3 aiReplyOk: a second request ...` |
+| 10 | `rx.js:684` | Major | A first-word match priced a combination as the single medicine | Fixed: every other scanned word must be a salt, a form, or a word of the row; test `R3 matchScan` |
+| 11 | `rx.js:705` | Major | "pen" matched inside "penicillin" | Fixed: whole word |
+| 12 | `rx.js:722` | Major | A dose count priced an inhaler as many inhalers | Fixed: `doses` is no longer a count, so it asks |
+| 13 | `rx.js:906` | Major | Only the first five dropped words were checked | Fixed: the full list decides (`droppedAll`) |
+| 14 | `rx.js:932` | Major | A relaxed match skipped the strength check ("warfarin 5" priced the 15 mg row) | Fixed: kept words must still agree with the row |
+| 15 | `rx.js:933` | Major | "lisinopril 20 mg" priced the 10 mg row | Fixed: a dropped number is an amount only when a count word follows ("90 tablets"); "20 mg" is offered, never picked |
+| 16 | `rx.js:963` | Minor | Three messages showed prices without the NADAC date | Fixed (rule 2): ambiguous candidates, other forms, prescription lines |
+| 17 | `rx.js:1059` | Major | The open card's ASSUMED amount reached an agent without its warning | Fixed: `quantity_assumed` and the note come through; an amount the agent supplies has none |
+| 18 | `rx.js:1141` | Major | Documented `needs_quantity` for a missing unit, code priced it | Decision: the code is right (the owner asked for a flagged default). Schema, description, `docs/webmcp.md`, manifest and the F2 row now say so |
+| 19 | `rx.test.js:427` | Minor | Price tests never reached the price guard | Fixed: new test uses the exact request, so only the price can fail |
+| 20 | `rx.test.js:1714` | Trivial | No test of which file the no-page fallback requests | Fixed: stubs `fetch`, asserts the URL, and a retry after a failure |
+| 21 | `build.py:82` | Major | `"1"2` read as 12 | Already fixed on `fix/r2-etl` (`strict=True`); merged here |
+| 22 | `build.py:83` | Major | Duplicate header: the last column wins | Fixed: `the CSV repeats a column`; test with a conflicting price column and an untouched output |
+| 23 | `build.py:250` | Major | Stale check not serialized with the write | Already fixed on `fix/r2-etl` (a lock); merged here |
+| 24 | `cms.py:40` | Minor (security) | A client built with `follow_redirects=True` skips the https check | Already fixed on `fix/r2-etl` (`follow_redirects=False`) |
+| 25 | `test_site_pages.py:127` | Minor | The cache-version test counted URLs, not versions per asset | Fixed: a per-asset test; the version moved to `2026120523` |
+
+The pull request also holds `fix/r2-etl` and `feat/t8-weekly-refresh`, merged in. Not checked by a person in a browser: the scan card start state, the list "See price" warning, the notice script button. Listed for the hand checks.
 
 ### R1 follow-up: SEO (requested by the person, not a review finding)
 

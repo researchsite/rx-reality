@@ -97,7 +97,7 @@ page ships).
    never uploaded, never stored, never shown back. The deterministic path (typing a name or a message, the template, the built-in samples) is
    always available and is the fallback. No API key, no backend, no bring-your-own-key. The explanation of a rejection comes from a fixed
    table (`RX.DENIALS`), never from the model. The tools offered to the visitor's own agent (`docs/webmcp.md`) are the page's own arithmetic
-   and tables: they make no request and keep nothing.
+   and tables: they keep nothing, and their only request is the same-origin read of `drugs.json` (the file the page loads) when the page has not supplied it; no argument goes into that request.
    Applies to: `site/rx-reality/`.
    Why: see rule 1; and the page must work for the many people whose browser has no model.
 

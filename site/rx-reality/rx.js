@@ -361,6 +361,16 @@
   // Words that would make the added sentences a clinical instruction of their own.
   var CLINICAL_WORDS = /\b(?:cancel(?:l?ed|l?ing)?|stop(?:ped|ping)?|discontinu\w*|switch\w*|replac\w*|chang\w*|lower\w*|rais\w*|increas\w*|decreas\w*|doubl\w*|skip\w*|taper\w*|dose|doses|dosage|instead|rather than|do not|don't|not to)\b/i;
   var AI_EXTRA_WORDS_MAX = 45;
+  // The only words the model may add around the fixed request, besides the person's own note: greetings, thanks and goodwill. A second request ("please prescribe a different medicine") needs words outside this list.
+  var FRIENDLY_WORDS = ('a about all also am an and any appreciate are have been doing appreciated as at be best by care day for from good great happy hello help helping hi hope hoping how i if in is it kind kindly know let little looking me morning much my need of ok okay on or please regards sincerely so thank thanks that the this time to understand very we well with would you your yours afternoon evening busy week tablet tablets capsule capsules pills units').split(' ');
+  var FRIENDLY_SET = {};
+  FRIENDLY_WORDS.forEach(function (w) { FRIENDLY_SET[w] = true; });
+  function unfriendlyWords(extra, drug, note) {
+    var own = {};
+    (clean(note).toLowerCase().match(/[a-z']+/g) || []).forEach(function (w) { own[w] = true; });
+    (clean(drug.n).toLowerCase().match(/[a-z]+/g) || []).forEach(function (w) { own[w] = true; });
+    return (extra.match(/[a-z']+/g) || []).filter(function (w) { return !FRIENDLY_SET[w] && !own[w]; });
+  }
 
   // Is the model's reply fit to show? Returns {ok:true, text} or {ok:false, why}.
   // 1. The clinical request is the template's own sentence, word for word: the model cannot swap it for another (cancel, change, stop).
@@ -382,7 +392,7 @@
     if (at === -1) return { ok: false, why: 'The model changed the request to the doctor, so the standard message stays.' };
     var extra = (flat.slice(0, at) + ' ' + flat.slice(at + request.length)).replace(squash(NAME_SLOT), ' ').replace(/hi dr\.?\s*,?/g, ' ');
     if (extra.split(/\s+/).filter(Boolean).length > AI_EXTRA_WORDS_MAX) return { ok: false, why: 'The model added too much around the request.' };
-    if (CLINICAL_WORDS.test(extra)) return { ok: false, why: 'The model added an instruction of its own, so the standard message stays.' };
+    if (CLINICAL_WORDS.test(extra) || unfriendlyWords(extra, drug, ctx && ctx.note).length) return { ok: false, why: 'The model added a request of its own, so the standard message stays.' };
     var rest = text.toLowerCase().split(name).join(' ');        // the medicine's own name contains digits ("5 MG")
     if (PRICE_WORDS.test(rest)) return { ok: false, why: 'The model mentioned a price, which it must not do.' };
     var allowed = String((ctx && ctx.qty) || '') + ' ' + String((ctx && ctx.note) || '');
@@ -680,9 +690,16 @@
   function ingredientVerified(scanDrug, rowName) {
     var plain = function (w) { return String(w).toLowerCase().replace(/s$/, ''); };
     var want = scanWords(scanDrug).split(' ')[0];
-    var have = String(rowName).toLowerCase().split(/\s+/)[0];
-    return !!want && plain(want) === plain(have);
+    var haveWords = String(rowName).toLowerCase().split(/\s+/);
+    if (!want || plain(want) !== plain(haveWords[0])) return false;
+    // A second ingredient on the prescription ("lisinopril hydrochlorothiazide") that the row does not name makes the row a candidate, not the medicine.
+    return scanWords(scanDrug).split(' ').slice(1).every(function (w) {
+      return /\d/.test(w) || has(NOT_AN_INGREDIENT, w) || haveWords.some(function (h) { return plain(h) === plain(w); });
+    });
   }
+  // Words after the first one that are a salt, a release type or a form, not another medicine.
+  var NOT_AN_INGREDIENT = {};
+  ('calcium potassium sodium magnesium hydrochloride hcl hydrobromide besylate maleate tartrate succinate sulfate sulphate mesylate acetate phosphate citrate fumarate nitrate bromide chloride er xl sr cr la xr tablet tablets tab capsule capsules cap oral mg mcg ml gm').split(' ').forEach(function (w) { NOT_AN_INGREDIENT[w] = true; });
 
   // What a prescription's quantity counts: a plain count (tablets, patches, units, or the word "count"), unknown (no unit was given: never assumed), grams, millilitres, a device that is one priced piece (inhaler, pen,
   // vial), or any other package (bottle, box, tube, pack, kit, pump: how many pieces or doses are in it is not known).
@@ -691,7 +708,7 @@
     if (!t) return 'unknown';
     if (/^(?:g|gm|gms|gram|grams)$/.test(t)) return 'gram';
     if (/^(?:ml|mls|milliliters?|millilitres?|cc)$/.test(t)) return 'ml';
-    if (/^(?:tabs?|tablets?|caps?|capsules?|patch(?:es)?|each|ea|units?|pills?|counts?|ct|doses?|softgels?|#)$/.test(t)) return 'count';
+    if (/^(?:tabs?|tablets?|caps?|capsules?|patch(?:es)?|each|ea|units?|pills?|counts?|ct|softgels?|#)$/.test(t)) return 'count';
     if (/^(?:inhalers?|pens?|vials?)$/.test(t)) return 'device';
     return 'package';
   }
@@ -702,7 +719,7 @@
   // "1 vial" fits a product whose name says VIAL, not a tablet: the device word must be in the product's own name.
   function deviceInName(unitText, name) {
     var word = clean(unitText).toLowerCase().replace(/\./g, '').replace(/s$/, '');
-    return !!word && String(name).toLowerCase().indexOf(word) !== -1;
+    return !!word && new RegExp('\\b' + word + 's?\\b').test(String(name).toLowerCase());      // a whole word: "pen" is not in PENICILLIN
   }
 
   var ASSUME_BULK_MIN = 5;     // below this a bare number for a gram or millilitre medicine is not assumed
@@ -896,6 +913,16 @@
   // When no drug name holds every word, keep only the words that still find something, in the order given: "atorvastatin 20 90 tablets" keeps
   // "atorvastatin 20" (nothing is named "... 90"). What is found is only ever offered as candidates, never picked.
   var AMOUNT_WORD = /^(?:\d+(?:\.\d+)?|tablets?|capsules?|pills?|patch(?:es)?|grams?|g|mls?|units?|doses?|days?|pens?|tubes?|bottles?|boxes?|weeks?|months?)$/;
+  // A dropped number is an amount to ask about only when a count word follows it ("90 tablets"); "20 mg" is a strength this data does not have, and must not become the 10 mg row.
+  var COUNT_WORD = /^(?:tablets?|capsules?|pills?|patch(?:es)?|units?|doses?|days?|pens?|tubes?|bottles?|boxes?|weeks?|months?)$/;
+  function onlyAmounts(query, dropped) {
+    var tokens = query.split(' ').filter(Boolean);
+    return dropped.length > 0 && dropped.every(function (w) {
+      if (!/^\d+(?:\.\d+)?$/.test(w)) return AMOUNT_WORD.test(w);
+      var i = tokens.indexOf(w);
+      return i !== -1 && i + 1 < tokens.length && COUNT_WORD.test(tokens[i + 1]);
+    });
+  }
   function relaxedRows(drugs, query) {
     var kept = [], rows = [], dropped = [];
     query.split(' ').filter(Boolean).forEach(function (w) {
@@ -903,7 +930,7 @@
       if (found.length) { kept.push(w); rows = found; } else dropped.push(w);
     });
     var real = kept.some(function (w) { return /[a-z]{3,}/.test(w); });      // "1" or "x" alone must not find rows
-    return { words: kept, rows: real ? rows : [], dropped: dropped.map(function (w) { return w.slice(0, 20); }).slice(0, 5) };
+    return { words: kept, rows: real ? rows : [], droppedAll: dropped, dropped: dropped.map(function (w) { return w.slice(0, 20); }).slice(0, 5) };
   }
 
   // The rows for a question, for a search (many results are fine): {query, rows, relaxed, dropped}.
@@ -929,7 +956,10 @@
     if (found.length) return { status: 'many', candidates: found.slice(0, 8), total: found.length, searchedFor: qn };
     if (rough.length) return { status: 'none', candidates: [], total: 0 };      // rows have the words but another strength: not offered as that medicine
     var r = relaxedRows(drugs, qn);                                              // no row has every word: offer the rows that have the words that matter
-    if (r.rows.length === 1 && r.dropped.length && r.dropped.every(function (w) { return AMOUNT_WORD.test(w); })) {
+    var kept = r.words.join(' ');
+    r.rows = r.rows.filter(function (d) { return strengthAgrees(kept, d.n); });   // the kept words must still name the row's own strength ("warfarin 5" is not 15 mg)
+    if (!r.rows.length) return { status: 'none', candidates: [], total: 0 };
+    if (r.rows.length === 1 && onlyAmounts(qn, r.droppedAll)) {
       return { status: 'one', drug: r.rows[0], candidates: r.rows, total: 1, searchedFor: r.words.join(' '), ignored: r.dropped };     // "... 20 mg for 90 tablets": one medicine, and an amount to ask about
     }
     return r.rows.length ? { status: 'many', relaxed: true, candidates: r.rows.slice(0, 8), total: r.rows.length, searchedFor: r.words.join(' '), dropped: r.dropped } : { status: 'none', candidates: [], total: 0 };
@@ -952,7 +982,7 @@
   function agentFail(error, extra) { return Object.assign({ error: error, message: error }, extra || {}); }
   function candidateLines(list) { return list.map(function (d) { return '- ' + clean(d.n) + ' (' + unitPrice(d.p) + ' / ' + d.u + ')'; }).join('\n'); }
 
-  function notClear(r, text) {
+  function notClear(r, text, asOf) {
     var said = clean(text).slice(0, 80);
     if (r.nothingOpen) return agentFail('No medicine was given and none is open on the page. Name one, for example "atorvastatin 20".');
     if (r.status === 'none') return agentFail('No medicine in the NADAC file matches "' + said + '". Try the generic name or only the first word.', { candidates: [] });
@@ -960,7 +990,7 @@
       ? 'No medicine name has every word of "' + said + '", but these contain "' + r.searchedFor + '"' + (r.dropped && r.dropped.length ? ' (not found in any name: ' + r.dropped.join(', ') + '; if one is an amount, pass it as `quantity`)' : '') + '.'
       : '"' + said + '" matches ' + r.total + ' medicines.';
     return agentFail(lead + ' Ask the person which one, then call again with the full name.',
-      { ambiguous: true, relaxed: !!r.relaxed, searched_for: r.searchedFor, total_matches: r.total, candidates: r.candidates.map(drugSummary), message: 'Which one did you mean?\n' + candidateLines(r.candidates) });
+      { ambiguous: true, relaxed: !!r.relaxed, searched_for: r.searchedFor, total_matches: r.total, as_of: asOf, candidates: r.candidates.map(drugSummary), message: 'Which one did you mean?\n' + candidateLines(r.candidates) + (asOf ? '\n(CMS NADAC as of ' + asOf + ')' : '') });
   }
 
   function qtyArg(value, drug) {
@@ -986,7 +1016,7 @@
     function which(host, data, text) {
       if (clean(text)) return resolveMedicine(data.drugs, text);
       var sel = host && typeof host.getSelected === 'function' ? host.getSelected() : null;
-      if (sel && sel.drug) return { status: 'one', drug: sel.drug, candidates: [sel.drug], total: 1, fromPage: true, qty: sel.qty };
+      if (sel && sel.drug) return { status: 'one', drug: sel.drug, candidates: [sel.drug], total: 1, fromPage: true, qty: sel.qty, assumed: !!sel.assumed, assumedNote: clean(sel.note) };
       return { status: 'none', candidates: [], total: 0, nothingOpen: true };
     }
     var NEEDS_PAGE = 'This tool works on the open RxReality page (rawweights.com/rx-reality/). Open it and try again.';
@@ -1055,17 +1085,20 @@
         inputSchema: { type: 'object', properties: { medicine: str('Full or partial name, e.g. "ATORVASTATIN 20 MG TABLET" or "atorvastatin 20".'), quantity: { type: 'integer', minimum: 1, maximum: MAX_QTY, description: 'Amount in the medicine\'s own unit.' } }, additionalProperties: false },
         execute: guarded(function (host, data, a) {
           var r = which(host, data, a.medicine);
-          if (r.status !== 'one') return notClear(r, a.medicine);
+          if (r.status !== 'one') return notClear(r, a.medicine, data.as_of);
           var q = r.fromPage && (a.quantity === undefined || a.quantity === null || a.quantity === '') ? { qty: r.qty, defaulted: false } : qtyArg(a.quantity, r.drug);
           if (!q) return agentFail(BAD_QTY);
           var out = priceOf(r.drug, q.qty, data.as_of, data.source);
           out.quantity_was_defaulted = q.defaulted;
+          var assumedQty = !!(r.fromPage && r.assumed && q.qty === r.qty);      // the card's own made-up amount, not one the agent supplied
+          if (assumedQty) out.quantity_assumed = true;
           if (r.ignored) out.ignored_words = r.ignored;
           if (r.fromPage) out.used_page_selection = true;
           out.message = out.medicine + ', ' + out.quantity + ' ' + out.unit_label + ' at ' + out.per_unit_text + ': the pharmacy pays about ' + out.wholesale_total + ', fair cash target ' + out.fair_cash_total + ' (CMS NADAC as of ' + data.as_of + ').' +
             (q.defaulted ? ' (No quantity was given, so the default of ' + q.qty + ' was used: ask the person for the real amount.)' : '') +
             (out.generic_alternative ? ' A generic is about ' + out.generic_alternative.pct + '% lower (' + out.generic_alternative.genericWholesale + ').' : '') +
             (r.ignored ? ' Note: "' + r.ignored.join(' ') + '" is not part of any medicine name; if it is the amount, call again with `quantity`.' : '') +
+            (assumedQty ? ' ASSUMED amount: ' + (r.assumedNote || 'the prescription did not say what its number counts') + ' Tell the person it is a guess and ask for the real amount.' : '') +
             (r.fromPage ? ' (No medicine was named, so the one open on the page was used.)' : '');
           return out;
         })
@@ -1076,10 +1109,10 @@
         inputSchema: { type: 'object', properties: { medicine: str('One medicine, as for rx_price. Optional: the one open on the page is used when it is left out.') }, additionalProperties: false },
         execute: guarded(function (host, data, a) {
           var r = which(host, data, a.medicine);
-          if (r.status !== 'one') return notClear(r, a.medicine);
+          if (r.status !== 'one') return notClear(r, a.medicine, data.as_of);
           var v = formsView(data.drugs, r.drug);
           return { medicine: clean(r.drug.n), as_of: data.as_of, total_forms: v.total, forms: v.items.map(function (f) { return { name: f.name, per_unit_text: f.perUnit, different_unit_from_selected: f.otherUnit }; }),
-            message: v.total ? 'Other forms of ' + clean(r.drug.n) + ' (' + v.total + '):\n' + v.items.map(function (f) { return '- ' + f.name + ' ' + f.perUnit + (f.otherUnit ? ' (a different unit: not comparable)' : ''); }).join('\n') : 'No other forms in the file.' };
+            message: v.total ? 'Other forms of ' + clean(r.drug.n) + ' (' + v.total + '):\n' + v.items.map(function (f) { return '- ' + f.name + ' ' + f.perUnit + (f.otherUnit ? ' (a different unit: not comparable)' : ''); }).join('\n') + '\n(CMS NADAC as of ' + data.as_of + ')' : 'No other forms in the file.' };
         })
       },
       {
@@ -1100,7 +1133,7 @@
         inputSchema: { type: 'object', properties: { medicine: str('One medicine, as for rx_price. Optional: the one open on the page is used when it is left out.'), reason: { type: 'string', enum: reasons, description: 'Why the fill was blocked (default prior-auth).' }, doctor_name: str('Optional, used only in the message text.') }, additionalProperties: false },
         execute: guarded(function (host, data, a) {
           var r = which(host, data, a.medicine);
-          if (r.status !== 'one') return notClear(r, a.medicine);
+          if (r.status !== 'one') return notClear(r, a.medicine, data.as_of);
           var h = handoff(r.drug, a.reason, a.doctor_name);
           return { medicine: clean(r.drug.n), reason: h.reason, reason_label: PLAYBOOKS[h.reason].label, say_to_pharmacist: h.pharm, message_to_doctor: h.doc,
             goodrx_url: h.goodRx ? h.goodRx.href : null, cost_plus_url: h.costPlus ? h.costPlus.href : null, cost_plus_search_for: costPlusTerm(r.drug),
@@ -1122,10 +1155,10 @@
       },
       {
         name: 'rx_price_prescription',
-        description: 'Price every line of a prescription YOU have already read (for example from a photo with your own vision). Pass each line as drug_name, strength, form, quantity and quantity_unit exactly as printed. Each line comes back as priced (one clear match and a quantity that fits the price unit), needs_quantity (e.g. "1 tube" for a per-gram medicine), choose (several matches) or not_found. Nothing is guessed. The totals cover only the priced lines.',
+        description: 'Price every line of a prescription YOU have already read (for example from a photo with your own vision). Pass each line as drug_name, strength, form, quantity and quantity_unit exactly as printed. Each line comes back as priced (one clear match and a quantity that fits the price unit), needs_quantity (e.g. "1 tube" for a per-gram medicine), choose (several matches) or not_found. The price is never guessed, but a missing quantity_unit is ASSUMED (quantity_assumed: true): say so to the person. The totals cover only the priced lines.',
         inputSchema: { type: 'object', properties: { medicines: { type: 'array', maxItems: AGENT_PRESCRIPTION_MAX, items: { type: 'object', properties: {
           drug_name: str('Medicine as printed.'), strength: str('e.g. "20 mg" (optional).'), form: str('tablet, capsule, ointment, patch ... (optional).'),
-          quantity: { type: 'integer', minimum: 1, maximum: MAX_QTY, description: 'The number after Disp / Qty / #.' }, quantity_unit: str('What the number counts, as printed: tablets, g, mL, tube, pen ... Write "count" for a plain count. If it is missing the line comes back as needs_quantity.') }, required: ['drug_name'] } } }, required: ['medicines'], additionalProperties: false },
+          quantity: { type: 'integer', minimum: 1, maximum: MAX_QTY, description: 'The number after Disp / Qty / #.' }, quantity_unit: str('What the number counts, as printed: tablets, g, mL, tube, pen ... Write "count" for a plain count. If it is missing the number is ASSUMED to count the medicine\'s own unit and the line says quantity_assumed: true; for a gram or mL medicine a number under 5 comes back as needs_quantity instead.') }, required: ['drug_name'] } } }, required: ['medicines'], additionalProperties: false },
         execute: guarded(function (host, data, a) {
           var input = Array.isArray(a.medicines) ? a.medicines : [];
           var considered = input.slice(0, AGENT_PRESCRIPTION_MAX);
@@ -1152,7 +1185,7 @@
             totals_for_priced_lines: { count: view.count, wholesale: view.wholesale, fair_cash: view.fairCash, partial: partial, includes_assumed_quantities: view.assumedCount > 0 },
             message: lines.map(function (l) { return '- ' + (l.medicine || l.read_as || 'line ' + l.line) + ': ' + (l.status === 'priced' ? l.quantity + ' ' + l.unit + (l.quantity_assumed ? ' [ASSUMED: no unit was given, we guessed this counts ' + l.unit_label + ']' : '') + ', pharmacy pays ' + l.wholesale_total + ', fair cash ' + l.fair_cash_total : l.status + ' (' + l.note + ')'); }).join('\n') +
               (ignored ? '\n' + ignored + ' more line' + (ignored === 1 ? ' was' : 's were') + ' ignored: at most ' + AGENT_PRESCRIPTION_MAX + ' per call.' : '') +
-              (view.count ? '\nTotal for ' + view.count + ' of ' + input.length + ' line' + (input.length === 1 ? '' : 's') + (partial ? ' (PARTIAL: the other lines are not priced yet)' : '') + (view.assumedCount ? ' (includes ' + view.assumedCount + ' ASSUMED amount' + (view.assumedCount === 1 ? '' : 's') + ')' : '') + ': wholesale ' + view.wholesale + ', fair cash ' + view.fairCash + '.' : '') };
+              (view.count ? '\nTotal for ' + view.count + ' of ' + input.length + ' line' + (input.length === 1 ? '' : 's') + (partial ? ' (PARTIAL: the other lines are not priced yet)' : '') + (view.assumedCount ? ' (includes ' + view.assumedCount + ' ASSUMED amount' + (view.assumedCount === 1 ? '' : 's') + ')' : '') + ': wholesale ' + view.wholesale + ', fair cash ' + view.fairCash + '.' : '') + '\n(CMS NADAC as of ' + data.as_of + ')' };
         })
       },
       {
@@ -1168,7 +1201,7 @@
           if (action === 'clear') { list = []; host.setList(list); note = 'The list is empty now.'; }
           if (action === 'add' || action === 'remove') {
             var r = which(host, data, a.medicine);
-            if (r.status !== 'one') return notClear(r, a.medicine);
+            if (r.status !== 'one') return notClear(r, a.medicine, data.as_of);
             if (action === 'add') {
               var q = qtyArg(a.quantity, r.drug);
               if (!q) return agentFail(BAD_QTY);
@@ -1197,7 +1230,7 @@
           if (a.tab !== undefined && TAB_IDS.indexOf(a.tab) === -1) return agentFail('tab must be one of ' + TAB_IDS.join(', ') + '.');
           if (a.medicine) {
             var r = resolveMedicine(data.drugs, a.medicine);
-            if (r.status !== 'one') return notClear(r, a.medicine);
+            if (r.status !== 'one') return notClear(r, a.medicine, data.as_of);
             var q = a.quantity === undefined ? null : wholeIn(a.quantity, MAX_QTY);
             if (a.quantity !== undefined && q === null) return agentFail(BAD_QTY);
             host.showMedicine(r.drug, q);

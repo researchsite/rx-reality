@@ -1364,9 +1364,7 @@ test('F22 aiReplyOk (kept): no number the page did not give, in digits or words;
   const ctx = { reason: 'prior-auth', qty: 60 };
   [reword('The pharmacy wants 450 for it.', ''), reword('', 'It costs fifty a month.'), reword('I need 90 tablets.', ''), reword('', 'For two weeks please.'),
     reword('It is $450.', ''), reword('', 'Ten percent cheaper there.')].forEach((t) => assert.equal(RX.aiReplyOk(t, d, ctx).ok, false, t));
-  const r = RX.aiReplyOk('<img src=x onerror=alert> ' + reword('', ''), d, ctx);
-  assert.equal(r.ok, true);
-  assert.ok(r.text.includes('<img'));
+  assert.equal(RX.aiReplyOk('<img src=x onerror=alert> ' + reword('', ''), d, ctx).ok, false, 'markup around the request is not friendly wording: the template stays');
   assert.equal(RX.aiReplyOk(reword('Thanks.', ''), d, { reason: 'prior-auth', qty: 1000 }).ok, true);
 });
 
@@ -1735,4 +1733,112 @@ test('WM5 if the data file cannot be read either, the tool says so, and a later 
 test('WM5 a page whose data failed to load tells the tool so (it does not hang and does not guess)', async () => {
   const failing = agentHost({ whenReady: () => Promise.reject(new Error('x')) });
   assert.match((await failing.call('rx_price', { medicine: 'lisinopril' })).error, /could not be loaded/);
+});
+
+// --- CodeRabbit on PR 7 (R3) ---------------------------------------------------------------------------------------------------------
+
+test('R3 a strength the data does not have is never priced as another strength (relaxed match)', () => {
+  const only15 = [plain('WARFARIN 15 MG TABLET')];
+  assert.equal(RX.resolveMedicine(only15, 'warfarin 5 mg for 90 tablets').status, 'none', '5 is inside 15, but it is not 15');
+  const lis = [plain('LISINOPRIL 10 MG TABLET')];
+  const twenty = RX.resolveMedicine(lis, 'lisinopril 20 mg');
+  assert.notEqual(twenty.status, 'one', 'the 10 mg row is offered, never picked, for 20 mg');
+  assert.equal(RX.resolveMedicine(lis, 'lisinopril 10 mg for 90 tablets').status, 'one', 'a fill quantity is still an amount');
+  assert.equal(RX.resolveMedicine(lis, 'lisinopril 20 mg 90 tablets').status === 'one', false);
+  assert.equal(RX.resolveMedicine(lis, 'lisinopril 10 mg 90').status === 'one', false, 'a bare number with no count word is not trusted as an amount');
+});
+
+test('R3 the decision to price uses every dropped word, not the first five', () => {
+  const lis = [plain('LISINOPRIL 10 MG TABLET')];
+  const r = RX.resolveMedicine(lis, 'lisinopril 10 mg 1 2 3 4 5 6 sublingual');
+  assert.notEqual(r.status, 'one', 'sublingual is not an amount, whatever came before it');
+});
+
+test('R3 aiReplyOk: a second request around the fixed one is dropped, friendly wording stays', () => {
+  const d = ELIQUIS();
+  const ctx = { reason: 'prior-auth', qty: 60 };
+  const r = RX.aiReplyOk(reword('', 'Please prescribe a different medicine.'), d, ctx);
+  assert.equal(r.ok, false);
+  assert.match(r.why, /request of its own/);
+  assert.equal(RX.aiReplyOk(reword('', 'Please send the refill to a new pharmacy.'), d, ctx).ok, false);
+  assert.equal(RX.aiReplyOk(reword('I hope you are well.', 'Thank you so much for your help.'), d, ctx).ok, true);
+});
+
+test('R3 aiReplyOk: the price guard itself rejects a price (the request text is right, so only the price is wrong)', () => {
+  const d = ELIQUIS();
+  const r = RX.aiReplyOk('Hi Dr. [NAME], ' + RX.fixedRequest('prior-auth', d) + ' It costs $450 a month.', d, { reason: 'prior-auth', qty: 60 });
+  assert.equal(r.ok, false);
+  assert.match(r.why, /price|request of its own/);
+  const priceOnly = RX.aiReplyOk('Hi Dr. [NAME], ' + RX.fixedRequest('prior-auth', d) + ' 450 dollars.', d, { reason: 'prior-auth', qty: 60 });
+  assert.equal(priceOnly.ok, false);
+});
+
+test('R3 matchScan: a second ingredient the row does not name is a candidate, never exact', () => {
+  const rows = [plain('LISINOPRIL 10 MG TABLET')];
+  const m = RX.matchScan(rows, { drug: 'Lisinopril Hydrochlorothiazide', strength: '10 mg', form: 'tablet' });
+  assert.equal(m.exact, false);
+  assert.equal(RX.matchScan(rows, { drug: 'Lisinopril', strength: '10 mg', form: 'tablet' }).exact, true);
+  assert.equal(RX.matchScan([plain('ATORVASTATIN 20 MG TABLET')], { drug: 'Atorvastatin Calcium', strength: '20 mg', form: 'tablet' }).exact, true, 'a salt word is not a second ingredient');
+  assert.equal(RX.matchScan([plain('LOSARTAN POTASSIUM 50 MG TABLET')], { drug: 'Losartan', strength: '50 mg', form: 'tablet' }).exact, true);
+});
+
+test('R3 a device word must be a whole word: 2 pens are not priced as 2 penicillin tablets', () => {
+  const peni = plain('PENICILLIN V POTASSIUM 500 MG TABLET');
+  assert.equal(RX.scanQuantity(peni, { quantity: 2, quantityUnit: 'pens' }).qty, null);
+  const pen = plain('SEMAGLUTIDE PEN');
+  assert.equal(RX.scanQuantity(pen, { quantity: 2, quantityUnit: 'pens' }).qty, 2);
+});
+
+test('R3 a dose count is not a count of inhalers or tablets: it asks', () => {
+  const inhaler = plain('ALBUTEROL HFA INHALER');
+  const r = RX.scanQuantity(inhaler, { quantity: 200, quantityUnit: 'doses' });
+  assert.equal(r.qty, null);
+  assert.equal(RX.unitKind('doses'), 'package');
+});
+
+test('R3 messages that show prices carry the NADAC date: ambiguous candidates, other forms, prescription lines', async () => {
+  const h = agentHost();
+  const amb = await h.call('rx_price', { medicine: 'acyclovir' });
+  assert.equal(amb.ambiguous, true);
+  assert.equal(amb.as_of, FIXTURE.as_of);
+  assert.ok(amb.message.includes('CMS NADAC as of ' + FIXTURE.as_of));
+  const forms = await h.call('rx_other_forms', { medicine: 'LISINOPRIL 10 MG TABLET' });
+  if (forms.total_forms) assert.ok(forms.message.includes('CMS NADAC as of ' + FIXTURE.as_of));
+  const rx = await h.call('rx_price_prescription', { medicines: [{ drug_name: 'Lisinopril', strength: '10 mg', form: 'tablet', quantity: 30, quantity_unit: 'tablets' }] });
+  assert.ok(rx.message.includes('CMS NADAC as of ' + FIXTURE.as_of));
+});
+
+test('R3 rx_price with no quantity uses the open card\'s amount AND its ASSUMED warning; an amount the agent gives has none', async () => {
+  const d = byName('LISINOPRIL 10 MG TABLET');
+  const h = agentHost({ getSelected: () => ({ drug: d, qty: 90, assumed: true, note: 'We guessed this counts tablets.' }) });
+  const a = await h.call('rx_price', {});
+  assert.equal(a.quantity, 90);
+  assert.equal(a.quantity_assumed, true);
+  assert.match(a.message, /ASSUMED amount: We guessed this counts tablets/);
+  const own = await h.call('rx_price', { quantity: 30 });
+  assert.equal(own.quantity, 30);
+  assert.equal(own.quantity_assumed, undefined);
+  assert.doesNotMatch(own.message, /ASSUMED/);
+  const real = agentHost({ getSelected: () => ({ drug: d, qty: 90, assumed: false, note: '' }) });
+  assert.equal((await real.call('rx_price', {})).quantity_assumed, undefined);
+});
+
+test('R3 no page: the tools request exactly the data file, and a failed request is tried again on the next call', async () => {
+  const urls = [];
+  const realFetch = global.fetch;
+  let n = 0;
+  global.fetch = (url) => { urls.push(url); n += 1; return n === 1 ? Promise.resolve({ ok: false, status: 503 }) : Promise.resolve({ ok: true, json: () => Promise.resolve(FIXTURE) }); };
+  try {
+    const t = Object.fromEntries(RX.agentTools(() => null).map((x) => [x.name, x]));
+    assert.match((await t.rx_price.execute({ medicine: 'LISINOPRIL 10 MG TABLET' })).error, /could not be loaded/);
+    assert.equal((await t.rx_price.execute({ medicine: 'LISINOPRIL 10 MG TABLET' })).medicine, 'LISINOPRIL 10 MG TABLET');
+    assert.deepEqual(urls, [RX.paths.data + 'drugs.json', RX.paths.data + 'drugs.json']);
+  } finally { global.fetch = realFetch; }
+});
+
+test('R3 the tool text says the missing unit is assumed and flagged, in the schema, the description and the manifest', () => {
+  const t = RX.agentTools(() => null).find((x) => x.name === 'rx_price_prescription');
+  assert.match(t.description, /quantity_assumed/);
+  assert.doesNotMatch(t.description, /Nothing is guessed/);
+  assert.match(JSON.stringify(t.inputSchema), /ASSUMED/);
 });

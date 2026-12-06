@@ -147,7 +147,7 @@
     },
     {
       "name": "rx_price_prescription",
-      "description": "Price every line of a prescription YOU have already read (for example from a photo with your own vision). Pass each line as drug_name, strength, form, quantity and quantity_unit exactly as printed. Each line comes back as priced (one clear match and a quantity that fits the price unit), needs_quantity (e.g. \"1 tube\" for a per-gram medicine), choose (several matches) or not_found. Nothing is guessed. The totals cover only the priced lines.",
+      "description": "Price every line of a prescription YOU have already read (for example from a photo with your own vision). Pass each line as drug_name, strength, form, quantity and quantity_unit exactly as printed. Each line comes back as priced (one clear match and a quantity that fits the price unit), needs_quantity (e.g. \"1 tube\" for a per-gram medicine), choose (several matches) or not_found. The price is never guessed, but a missing quantity_unit is ASSUMED (quantity_assumed: true): say so to the person. The totals cover only the priced lines.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -177,7 +177,7 @@
                 },
                 "quantity_unit": {
                   "type": "string",
-                  "description": "What the number counts, as printed: tablets, g, mL, tube, pen ... Write \"count\" for a plain count. If it is missing the line comes back as needs_quantity."
+                  "description": "What the number counts, as printed: tablets, g, mL, tube, pen ... Write \"count\" for a plain count. If it is missing the number is ASSUMED to count the medicine's own unit and the line says quantity_assumed: true; for a gram or mL medicine a number under 5 comes back as needs_quantity instead."
                 }
               },
               "required": [

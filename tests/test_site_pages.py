@@ -215,7 +215,8 @@ def _function_body(text: str, header: str) -> str:
 def test_a_scan_card_prices_nothing_until_the_person_has_picked_a_medicine() -> None:
     """Rule 7: for a photo the person picks the match first. Several matches, or a fallback match, start on a prompt (hand-checked in the browser)."""
     app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
-    assert "var needChoice = m.matches.length > 1 || !m.exact;" in app
+    assert "var needChoice = true;" in app                                  # even one exact match starts on the prompt (CodeRabbit PR 7)
+    assert "One medicine matches. Confirm it:" in app
     assert "'Choose the matching medicine...'" in app
     assert "selectBox.value === '' ? null :" in app
     assert app.count("Pick the matching medicine first.") >= 2     # Add to my list, and What to say at the pharmacy
@@ -268,7 +269,7 @@ def test_a_sample_always_ends_in_its_printed_answer_unless_it_was_cancelled() ->
 
 def test_a_clipboard_answer_for_cleared_or_replaced_text_is_ignored_and_hidden_text_is_never_selected() -> None:
     app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
-    assert "if (epoch !== copyEpoch || S.shown[id] !== text) return;" in app
+    assert "if (epoch !== copyEpoch || S.shown[id] !== text || press !== copyPress[id]) return;" in app   # and an older press never overwrites a newer one
     assert "if (!onScreen(node))" in app
     assert app.count("copyEpoch += 1;") == 2                                                         # Clear and a new selection
 
@@ -343,3 +344,26 @@ def test_the_page_host_tells_the_agent_what_is_open_without_storing_it() -> None
         assert name in app
     state = app[app.index("getState:") : app.index("\n", app.index("getState:"))]
     assert "RX.clean($('rx-search').value)" in state and "localStorage" not in state
+
+
+def test_an_assumed_amount_follows_the_card_not_the_medicine() -> None:
+    """CodeRabbit PR 7: opening another medicine drops a made-up amount; opening a list row keeps its ASSUMED warning; an agent is told."""
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "from == null || wasAssumed ? RX.unitInfo(d.u).defaultQty" in app
+    assert "var asm = !!(cur ? cur.assumed : r.assumed);" in app and "S.qtyAssumed = asm;" in app
+    assert "getSelected: function () { return S.drug ? { drug: S.drug, qty: S.qty, assumed: S.qtyAssumed, note: S.qtyAssumedNote } : null; }," in app
+
+
+def test_the_script_button_of_a_scanned_notice_looks_up_that_notices_own_medicine() -> None:
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "function denialCards(out, r, forMedicine)" in app
+    assert "denialCards(cards, RX.explainDenial(it.message), it.medicine);" in app
+    assert "'Find this medicine, then show the script'" in app
+
+
+def test_the_cache_version_is_checked_per_asset_not_by_count() -> None:
+    html = (PAGE / "index.html").read_text(encoding="utf-8")
+    found = {m.group(1): m.group(2) for m in re.finditer(r'(?:href|src)="\./(rx(?:-app|-webmcp)?\.(?:css|js))\?v=([^"]*)"', html)}
+    assert set(found) == {"rx.css", "rx.js", "rx-webmcp.js", "rx-app.js"}, found
+    assert all(re.fullmatch(r"\d{8,}", v) for v in found.values()), found
+    assert len(set(found.values())) == 1, found

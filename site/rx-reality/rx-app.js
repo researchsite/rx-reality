@@ -53,6 +53,8 @@
   var scanCtl = { rx: null, deny: null };
   var sampleRun = { rx: false, deny: false };   // which result on screen came from a sample button: only those are removed when demo mode turns off
   var cpAttempt = 0;                          // the newest "open Cost Plus" click: an older answer must not write over a newer one
+  var ASSUMED_LIST_NOTE = 'ASSUMED amount: the prescription did not say what its number counts, so we guessed it counts this medicine\'s own unit. Check it and change it if it is wrong.';
+  var copyPress = {};                         // per Copy button: the newest press
   var copyEpoch = 0;                          // bumped when the text a Copy button was about to copy is cleared or replaced
   var denyNotes = [];                 // "pick a medicine first" notes of the insurance cards, cleared once a medicine is picked
   var scanReady = false;              // the on-device model can read pictures
@@ -283,9 +285,12 @@
     if (d === S.drug) { focusDetail(); return; }
     copyEpoch += 1;                                 // another medicine: an older Copy answer is about the old text
     cpAttempt += 1;
+    var wasAssumed = S.qtyAssumed;
     S.qtyAssumed = false;   // nothing changed: keep the quantity, the scripts and any reworded message
+    S.qtyAssumedNote = '';
     var from = S.drug ? S.drug.u : null;
-    S.qty = from == null ? RX.unitInfo(d.u).defaultQty : RX.qtyForUnit(S.qty, from, d.u);
+    // a person's own number follows them to a medicine priced the same way; an amount the page made up for ANOTHER medicine does not
+    S.qty = from == null || wasAssumed ? RX.unitInfo(d.u).defaultQty : RX.qtyForUnit(S.qty, from, d.u);
     S.drug = d;
     $('rx-detail').hidden = false;
     $('rx-hint').hidden = true;
@@ -449,8 +454,9 @@
     var status = id === 'rx-list-text' ? $('rx-list-note') : $('rx-copy-status');
     if (!btn.hasAttribute('data-rx-label')) btn.setAttribute('data-rx-label', btn.textContent);
     var epoch = copyEpoch;
+    var press = copyPress[id] = (copyPress[id] || 0) + 1;      // an older press that answers late must not overwrite the newer one's message
     RX.copyText(text, navigator.clipboard).then(function (ok) {
-      if (epoch !== copyEpoch || S.shown[id] !== text) return;           // another medicine, reason or message is on screen now: this answer is about the old text
+      if (epoch !== copyEpoch || S.shown[id] !== text || press !== copyPress[id]) return;           // another medicine, reason or message is on screen now: this answer is about the old text
       if (ok) {
         btn.textContent = 'Copied';
         status.textContent = 'Copied to the clipboard.';
@@ -591,7 +597,7 @@
       var rm = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small', 'aria-label': 'Remove ' + r.name + ' from my list' }, 'Remove');
       rm.addEventListener('click', function () { S.list = RX.listRemove(S.list, r.drug); renderList(); });
       var open = el('button', { type: 'button', className: 'rw-rx-link-btn' }, 'See price and what to say');
-      open.addEventListener('click', function () { showTab('price', true); select(r.drug); var cur = S.list.filter(function (x) { return x.drug === r.drug; })[0]; setQty(cur ? cur.qty : r.qty); var box = $('rx-qty-custom'); if (box) box.value = String(S.qty); });
+      open.addEventListener('click', function () { showTab('price', true); select(r.drug); var cur = S.list.filter(function (x) { return x.drug === r.drug; })[0]; var asm = !!(cur ? cur.assumed : r.assumed); setQty(cur ? cur.qty : r.qty, asm); S.qtyAssumed = asm; S.qtyAssumedNote = asm ? ASSUMED_LIST_NOTE : ''; if (asm) updateCard(); var box = $('rx-qty-custom'); if (box) box.value = String(S.qty); });
       out.appendChild(el('div', { className: 'rw-rx-list-row' }, [
         el('div', {}, [el('div', { className: 'rw-rx-list-name' }, r.name), el('div', { className: 'rw-rx-qty-hint' }, r.perUnit),
           badge, open]),
@@ -658,7 +664,8 @@
 
   // ---------------------------------------------------------------------------------------------------------------
   // Insurance said no: plain English (a fixed table in RX.DENIALS, no AI)
-  function denialCards(out, r) {
+  // `forMedicine`: the medicine a scanned notice names. Its script is never written for whichever medicine happens to be open.
+  function denialCards(out, r, forMedicine) {
     if (!r.matches.length) {
       out.appendChild(message('We do not recognise that message', 'Ask the pharmacist: "What exactly did the plan say, and what reject code did it return?" Then paste the code or the words here.'));
       return;
@@ -674,8 +681,15 @@
       ]);
       if (m.reason) {
         var note = el('p', { className: 'rw-rx-qty-hint' }, '');
-        var b = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, 'Show the script for this');
+        var b = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, forMedicine ? 'Find this medicine, then show the script' : 'Show the script for this');
         b.addEventListener('click', function () {
+          if (forMedicine) {
+            S.reason = m.reason;
+            goSearch(forMedicine);
+            note.textContent = 'Pick the row for ' + forMedicine + ' on the "Price a medicine" tab. The script will use this reason.';
+            denyNotes.push(note);
+            return;
+          }
           if (!S.drug) {
             S.reason = m.reason;
             note.textContent = 'Pick a medicine first (on the "Price a medicine" tab). The script will use this reason.';
@@ -731,7 +745,7 @@
         group.appendChild(find);
       }
       var cards = el('div', { className: 'rw-rx-deny-out' });
-      denialCards(cards, RX.explainDenial(it.message));
+      denialCards(cards, RX.explainDenial(it.message), it.medicine);
       group.appendChild(cards);
       out.appendChild(group);
     });
@@ -880,10 +894,10 @@
       adders.push(function () { return 'ask'; });                   // counted as "needs attention" in the bulk summary
       return card;
     }
-    // The person picks the matching medicine before anything is priced (rule 7). One exact match is shown already picked; several, or a
-    // match that needed the strength or form to be dropped, start on a prompt and nothing is priced or added until a choice is made.
-    var needChoice = m.matches.length > 1 || !m.exact;
-    card.appendChild(el('p', { className: 'rw-rx-qty-hint' }, !needChoice ? 'Matching medicine:' : m.exact ? 'Several medicines match. Pick the right one:' : 'No exact strength or form match. These share the name, so pick the right one:'));
+    // The person picks the matching medicine before anything is priced (rule 7), even when only one row fits: every card starts on a prompt
+    // and nothing is priced or added until a choice is made.
+    var needChoice = true;
+    card.appendChild(el('p', { className: 'rw-rx-qty-hint' }, m.matches.length === 1 && m.exact ? 'One medicine matches. Confirm it:' : m.exact ? 'Several medicines match. Pick the right one:' : 'No exact strength or form match. These share the name, so pick the right one:'));
     var options = m.matches.map(function (d, j) { return el('option', { value: String(j) }, RX.clean(d.n) + ' (' + RX.unitPrice(d.p) + ' / ' + d.u + ')'); });
     if (needChoice) options.unshift(el('option', { value: '' }, 'Choose the matching medicine...'));
     var selectBox = el('select', { className: 'rw-rx-input', 'data-clarity-mask': 'True', 'aria-label': 'Matching medicine for ' + said }, options);
@@ -1054,7 +1068,7 @@
   window.RxAgentHost = {
     whenReady: function () { return S.data ? Promise.resolve(S.data) : dataReady; },
     getList: function () { return S.list; },
-    getSelected: function () { return S.drug ? { drug: S.drug, qty: S.qty } : null; },        // the medicine open on the price card, for "price this one"
+    getSelected: function () { return S.drug ? { drug: S.drug, qty: S.qty, assumed: S.qtyAssumed, note: S.qtyAssumedNote } : null; },        // the medicine open on the price card, for "price this one"
     getSearchText: function () { return $('rx-search').value; },
     getState: function () { return { tab: S.tab, demo: S.demo, selected: S.drug ? RX.clean(S.drug.n) : null, quantity: S.drug ? S.qty : null, search_text: RX.clean($('rx-search').value), list_count: S.list.length }; },
     setList: function (list) { S.list = list; renderList(); },

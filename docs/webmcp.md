@@ -1,6 +1,6 @@
 # RxReality for your own agent (WebMCP)
 
-The page at `https://rawweights.com/rx-reality/` offers ten tools to an AI agent that **the visitor brings**. The agent can look up medicines, price a quantity, price a whole prescription it has read, explain an insurance rejection, write the counter scripts, and drive the page. The tools run in the visitor's browser tab: nothing is fetched, stored or sent by the page.
+The page at `https://rawweights.com/rx-reality/` offers ten tools to an AI agent that **the visitor brings**. The agent can look up medicines, price a quantity, price a whole prescription it has read, explain an insurance rejection, write the counter scripts, and drive the page. The tools run in the visitor's browser tab: nothing a person or an agent types is stored or sent by the page. The one request a tool can make is a same-origin read of the public price file (`drugs.json`, the file the page itself loads) when the page is not there to supply it; no tool argument is part of that request.
 
 Why: the page is built for a person standing at a pharmacy counter, but many people already talk to an assistant. This lets the assistant use the same numbers the page shows (CMS NADAC, weekly), instead of guessing a price.
 
@@ -8,7 +8,7 @@ Why: the page is built for a person standing at a pharmacy counter, but many peo
 
 | Way | For | How |
 |---|---|---|
-| **`document.modelContext`** (WebMCP, a Chrome origin trial; earlier builds exposed it as `navigator.modelContext`, and the page registers on whichever exists) | A browser agent | The site's nav script (`rw-nav.js`) registers its shell tools (`search_rawweights`, `get_navigation`, `get_footer_links`, `get_page_sections`) and, from `window.RW_PAGE_TOOLS`, the ten tools below. `rx-webmcp.js` also registers any that are missing when the page finishes loading. Nothing to configure. |
+| **`document.modelContext`** (WebMCP, a Chrome origin trial; earlier builds exposed it as `navigator.modelContext`, and the page registers on whichever exists) | A browser agent | The site's nav script (`rw-nav.js`) registers its shell tools (`search_rawweights`, `get_navigation`, `get_footer_links`, `get_page_sections`) and, from `window.RW_PAGE_TOOLS`, the ten tools below. When the nav script has not run (it sets `data-rw-nav-init="1"` on `#rw-nav` when it has), `rx-webmcp.js` registers all ten itself when the page finishes loading; when the nav script has run, `rx-webmcp.js` registers none and leaves it to the nav. Nothing to configure. |
 | **`window.RxReality.call(name, args)`** | An agent that drives the page without WebMCP (Playwright, a bookmarklet, a test) | Returns a Promise of the same object. `window.RxReality.tools` lists the tools. |
 | **`webmcp-tools.json`** | An agent that only reads files | `https://rawweights.com/rx-reality/webmcp-tools.json`: names, descriptions and JSON Schemas. It is generated from the code and a test fails if it is stale. |
 
@@ -83,7 +83,7 @@ Plain-English meaning of a term the page uses (NADAC, generic, prior authorizati
 ### `rx_price_prescription`
 Price every line of a prescription **you have already read** (for example from a photo, with your own vision).
 
-Input: `medicines[]` (up to 10), each `{ drug_name (required), strength, form, quantity, quantity_unit }`, copied as printed. Write `quantity_unit: "count"` when the number is a plain count (for example `#90`); **if the unit is missing the line comes back as `needs_quantity`**, because 30 could be tablets, grams or a tube.
+Input: `medicines[]` (up to 10), each `{ drug_name (required), strength, form, quantity, quantity_unit }`, copied as printed. Write `quantity_unit: "count"` when the number is a plain count (for example `#90`); **if the unit is missing the number is ASSUMED to count the medicine's own unit** (tablets for a tablet, grams for a cream) and the line carries `quantity_assumed: true` and an `ASSUMED` note: tell the person it is a guess and ask them to check. The exception is a gram or mL medicine with a number under 5 (probably a tube or a pen, not 1 gram): that line comes back as `needs_quantity`.
 
 Each line comes back with a `status`:
 
@@ -125,11 +125,11 @@ A rejected call changes nothing on screen.
 
 > **Person:** "My doctor prescribed atorvastatin 20 mg, 90 tablets, and the pharmacy said prior authorization. What should I pay?"
 > **Agent:** calls `rx_price` (90 tablets) and `rx_explain_insurance_message` ("prior authorization"), then `rx_get_scripts` (`prior-auth`).
-> **Agent:** "The pharmacy pays about $2.56 for 90 tablets (CMS NADAC, 2 Dec 2026), so a fair cash price is around $8.94. A prior authorization means your plan wants your doctor's approval first. Ask: ... [the script]."
+> **Agent:** "The pharmacy pays about $2.56 for 90 tablets (CMS NADAC, 2 Dec 2026), so a fair cash price is around $8.94. A prior authorization means your plan decides whether to approve the drug, and your doctor's office sends the request. Ask: ... [the script]."
 
 ## Privacy
 
-The page's tools do not make network requests, use storage or cookies, or report to analytics. Whatever you type into a conversation with your agent goes wherever your agent sends it: that is your agent's behaviour, not the page's. The on-device model on the page (which reads photos) is separate and optional.
+The page's tools use no storage or cookies and report nothing to analytics. Their only network request is the same-origin read of `drugs.json` described above, made only when the page has not already loaded it, and nothing you or your agent type is in it. Whatever you type into a conversation with your agent goes wherever your agent sends it: that is your agent's behaviour, not the page's. The on-device model on the page (which reads photos) is separate and optional.
 
 ## Limits
 
