@@ -50,6 +50,32 @@ How reliable these numbers are: the CodeRabbit row is exact (every finding has i
 | F24 | trivial | `site/tests/rx.test.js` | Test used its own copy of the class and unit term maps | Fixed | The maps live in `rx.js` (`RX.KIND_TERM`, `RX.UNIT_TERM`); the page reads them; the test reads the same | `F24 the term of every class and unit ...` |
 | F25 | minor | `rx-webmcp.js` | A duplicate `registerTool` rejects (a promise) and logged an unhandled rejection | Fixed | The returned promise gets a handler | `test_the_webmcp_file_never_throws_out_of_call...` |
 
+### R2: CodeRabbit (second pasted batch of about 30), 2026-12-05
+
+The batch was pasted by the person and fixed on `fix/r2-page` (commit 2ff29f2), `fix/r2-etl` (ea9c874) and `feat/assumed-unit`. Each fix has a test named `R2-NN` in `site/tests/rx.test.js` or a named test in `tests/`. The finding text of the rows without an `R2-NN` test lives in that commit message, not here.
+
+| ID | Area | Decision | Test |
+|---|---|---|---|
+| R2-03 | copied list from the sample file | Fixed: it says it is a sample, through the agent too | R2-03 (two tests) |
+| R2-04 | Cost Plus shipping or fee quoted on the page | Fixed: no fixed figure | `test_site_pages.py` R2-04 |
+| R2-05 | "patient not covered" and "drug not covered" together | Fixed: both explanations kept | R2-05 |
+| R2-06 | reworded doctor message could swap the clinical request | Fixed: the request is fixed text, the reply is dropped if it changes it | R2-06 (four tests) |
+| R2-08 | "3 refills remaining" read as no refills | Fixed | R2-08 |
+| R2-09 | a combination row priced as the single medicine | Fixed: it is asked about, never priced | R2-09 (two tests) |
+| R2-11 | prior authorization wording | Fixed: the plan decides | R2-11 |
+| R2-14 | unreadable and over-limit lines not told apart | Fixed | R2-14 |
+| R2-19 | a device count fitted any product | Fixed | R2-19 |
+| R2-23 | formula text written twice | Fixed: filled from the constants | R2-23 |
+| R2-24 | MCG row satisfied a mg strength | Fixed | R2-24 |
+| R2-30 | half-cent rounding on the binary product | Fixed | R2-30 |
+| ETL | strict CSV quoting, lock around the stale check and write, no redirects | Fixed (`fix/r2-etl`) | `test_build.py`, `test_cms_source.py` |
+| R2-31 | t8: the refresh concurrency group was not pinned | Fixed (`feat/t8-weekly-refresh`) | `test_workflows.py` |
+| rest | remaining R2 rows | Fixed or covered by the commits above; the per-finding map was not kept | commit messages |
+
+Also in this round, from the person: a unitless prescription number now gets a default flagged **ASSUMED** (revises F2: a small bare number for a gram or mL medicine still asks), and WebMCP tools now answer a question such as "What does acyclovir cost?" and read `drugs.json` when the page has not searched (`fix/webmcp-natural-queries`, tests WM1 to WM5).
+
+Honest limit: the CLI reviews of this round were rate-limited, so the stacked branches got their CodeRabbit review on the pull request instead (PR #7).
+
 ### R1 follow-up: SEO (requested by the person, not a review finding)
 
 Title, description, canonical, robots, Open Graph (with a 1200 x 630 share image), Twitter card, JSON-LD (`WebApplication`, `FAQPage`, `BreadcrumbList`) and a visible FAQ whose text equals the structured data. Tested in `tests/test_seo.py`. Not done here (the site repo, not this one): `sitemap.xml`, `llms.txt`, the page's entry in the site's own search index, and `webmcp:*` page typing in `rw-nav.js`.
