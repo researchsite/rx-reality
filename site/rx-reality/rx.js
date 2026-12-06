@@ -22,7 +22,7 @@
   // Pricing units of the CMS file. `unit` is the label shown to people.
   var UNIT_PRESETS = {
     EA: { label: 'tablets / capsules / units', presets: [30, 60, 90], defaultQty: 30 },
-    GM: { label: 'grams', presets: [5, 15, 30], defaultQty: 15 },
+    GM: { label: 'grams', presets: [1, 5, 15, 30], defaultQty: 1 },
     ML: { label: 'mL', presets: [10, 30, 100], defaultQty: 30 }
   };
   var TYPE_LABELS = { G: 'Generic (G)', B: 'Brand (B)', 'B-ANDA': 'Brand-name generic (B-ANDA)', 'B-BIO': 'Brand biologic (B-BIO)' };
