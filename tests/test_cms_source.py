@@ -116,3 +116,25 @@ def test_a_redirect_that_ends_on_plain_http_is_refused(tmp_path: Path) -> None:
     respx.get("http://download.medicaid.gov/data/x.csv").respond(content=b"a,b\n")
     with pytest.raises(BuildError, match="not https"):
         cms.fetch_latest_csv(tmp_path / "x.csv")
+
+
+@respx.mock
+def test_an_injected_client_that_follows_redirects_cannot_bypass_the_https_check(tmp_path: Path) -> None:
+    """A client built with follow_redirects=True used to follow an https -> http redirect by itself, before the manual check could see it."""
+    respx.get(cms.METASTORE_URL).respond(json=META)
+    respx.get(CSV_URL).respond(302, headers={"location": "http://download.medicaid.gov/data/x.csv"})
+    plain = respx.get("http://download.medicaid.gov/data/x.csv").respond(content=b"a,b\n")
+    with httpx.Client(follow_redirects=True) as client, pytest.raises(BuildError, match="not https"):
+        cms.fetch_latest_csv(tmp_path / "x.csv", client)
+    assert not plain.called, "the cleartext request must never be sent, whatever the client's own setting"
+    assert not (tmp_path / "x.csv").exists()
+
+
+@respx.mock
+def test_an_injected_client_that_follows_redirects_still_works_for_https_hops(tmp_path: Path) -> None:
+    respx.get(cms.METASTORE_URL).respond(json=META)
+    respx.get(CSV_URL).respond(302, headers={"location": "https://download.medicaid.gov/data/real.csv"})
+    respx.get("https://download.medicaid.gov/data/real.csv").respond(content=b"ok")
+    with httpx.Client(follow_redirects=True) as client:
+        cms.fetch_latest_csv(tmp_path / "x.csv", client)
+    assert (tmp_path / "x.csv").read_bytes() == b"ok"

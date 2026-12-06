@@ -37,7 +37,7 @@ def _open(http: httpx.Client, url: str) -> Iterator[httpx.Response]:
     for _ in range(MAX_REDIRECTS + 1):
         if not url.startswith("https://"):
             raise BuildError(f"refusing a link that is not https: {url}")
-        with http.stream("GET", url) as resp:
+        with http.stream("GET", url, follow_redirects=False) as resp:       # whatever the client was built with: this loop checks every hop
             if not resp.is_redirect:
                 yield resp
                 return

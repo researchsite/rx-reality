@@ -12,6 +12,8 @@ import statistics
 import tempfile
 import time
 from collections import Counter, defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -23,6 +25,8 @@ from rxreality.validate import TYPES, UNITS, validate_drugs
 
 MIN_DRUGS = 1000
 REPLACE_TRIES = 10
+LOCK_WAIT_SECONDS = 60.0       # how long a build waits for another build that is writing the same output
+LOCK_STALE_SECONDS = 600.0     # a lock file older than this belongs to a build that died
 MAX_SKIPPED_SHARE = 0.05  # more unusable rows than this share of the newest week means the CMS format changed
 SOURCE = "CMS NADAC"
 REQUIRED_COLUMNS = (
@@ -79,7 +83,7 @@ def read_newest_week(csv_path: Path) -> tuple[date, list[dict[str, str]]]:
     rows: list[dict[str, str]] = []
     try:
         with csv_path.open(newline="", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
+            reader = csv.DictReader(f, strict=True)       # strict: a stray character after a closing quote ("0.1"9) is an error, not a price of 0.19
             missing = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
             if missing:
                 raise BuildError("the CSV is missing columns: " + ", ".join(missing))
@@ -227,6 +231,44 @@ def write_atomic(out: Path, text: str) -> None:
             pass  # a leftover .tmp is harmless; it must not hide the real error
 
 
+@contextmanager
+def output_lock(out: Path) -> Iterator[None]:
+    """One writer at a time per output file, across processes: the stale check and the replace must not interleave with another build's.
+
+    Without it two builds can both pass `refuse_older_than` against the same old file, and the one holding the OLDER snapshot can
+    replace the newer one last. The lock is a file made with O_EXCL next to the output; a lock left by a dead build is removed once stale.
+    """
+    lock = out.with_name(out.name + ".lock")
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise BuildError(f"could not write {out}: {e}") from e
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                age = time.time() - lock.stat().st_mtime
+            except OSError:
+                continue                                  # it was just released: try again at once
+            if age > LOCK_STALE_SECONDS:
+                lock.unlink(missing_ok=True)
+                continue
+            if time.monotonic() > deadline:
+                raise BuildError(f"another build is writing {out} (lock file {lock.name}); try again, or delete the lock if no build is running") from None
+            time.sleep(0.05)
+        except OSError as e:
+            raise BuildError(f"could not lock {out}: {e}") from e
+    try:
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
 def refuse_older_than(out: Path, as_of: str) -> None:
     """A snapshot older than the file already at `out` is a stale CMS answer, never an update. An unreadable `out` is ignored."""
     try:
@@ -246,6 +288,7 @@ def build_nadac(out: Path, csv_path: Path | None = None, min_drugs: int = MIN_DR
             downloaded = Path(tmp) / "nadac.csv"
             cms.fetch_latest_csv(downloaded)
             data, stats = build_data_with_stats(downloaded, min_drugs)
-    refuse_older_than(out, data["as_of"])
-    write_atomic(out, render(data))
+    with output_lock(out):                            # the check and the replace happen together, or not at all
+        refuse_older_than(out, data["as_of"])
+        write_atomic(out, render(data))
     return data, stats

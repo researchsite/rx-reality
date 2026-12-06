@@ -27,7 +27,7 @@ One file, built by `rxreality build-nadac`, read by `site/rx-reality/rx.js` (`va
 | `ndc` | string, 11 digits | representative NDC: the first when sorted |
 
 A name sold in more than one unit (12 in the real file) is priced in its most common unit only, and `p`, `t`, `otc`, `gp` and `ndc` come from the rows of that unit.
-Ties (unit, class, OTC) go to the alphabetically first value, so one file always gives one output. Rows with a blank name or a non-11-digit NDC are skipped like blank prices.
+Ties (unit, class, OTC) go to the alphabetically first value, so one file always gives one output. This is the one documented exception to "ambiguity is an error" in `AGENTS.md` (checklist item 3); the build prints the count of such names on every run. Rows with a blank name or a non-11-digit NDC are skipped like blank prices.
 
 Only rows of the newest `as_of` date with a valid positive `NADAC Per Unit` are kept; blank or non-numeric prices are skipped, not fatal.
 
