@@ -87,6 +87,10 @@ def read_newest_week(csv_path: Path) -> tuple[date, list[dict[str, str]]]:
             missing = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
             if missing:
                 raise BuildError("the CSV is missing columns: " + ", ".join(missing))
+            names = reader.fieldnames or []
+            repeated = sorted({c for c in names if names.count(c) > 1})
+            if repeated:      # DictReader keeps the LAST of two same-named columns: a second price column would silently win
+                raise BuildError("the CSV repeats a column: " + ", ".join(repeated))
             for row in reader:
                 if None in row or any(value is None for value in row.values()):   # DictReader fills a short row with None and files extra cells under None
                     raise BuildError(f"the CSV row at line {reader.line_num} has the wrong number of cells")

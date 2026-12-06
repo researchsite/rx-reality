@@ -444,3 +444,19 @@ def test_a_stale_lock_from_a_dead_build_is_removed(tmp_path: Path) -> None:
     os.utime(lock, (long_ago, long_ago))
     build_nadac(out, older)
     assert out.is_file() and not lock.exists()
+
+
+def test_a_repeated_column_name_is_an_error_not_a_second_price_that_wins(tmp_path: Path) -> None:
+    out = tmp_path / "drugs.json"
+    out.write_text("OLD", encoding="utf-8")
+    lines = csv_text(many_drugs(1000)).splitlines()
+    header = lines[0].split(",")
+    i = header.index("NADAC Per Unit")
+    lines[0] = lines[0] + ",NADAC Per Unit"
+    lines[1:] = [ln + ",25.0" for ln in lines[1:]]
+    assert header.count("NADAC Per Unit") == 1 and i >= 0
+    p = tmp_path / "dup.csv"
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with pytest.raises(BuildError, match="repeats a column: NADAC Per Unit"):
+        build_nadac(out, p)
+    assert out.read_text(encoding="utf-8") == "OLD"
