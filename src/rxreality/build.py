@@ -235,6 +235,35 @@ def write_atomic(out: Path, text: str) -> None:
             pass  # a leftover .tmp is harmless; it must not hide the real error
 
 
+def _break_stale(lock: Path) -> None:
+    """Remove a stale lock without deleting a live one that another builder created a moment ago.
+
+    Two builders can both see the same stale file. The one that wins `<lock>.break` looks at the age AGAIN and only then removes it;
+    the other finds the lock fresh (the winner's new one) and leaves it alone.
+    """
+    guard = lock.with_name(lock.name + ".break")
+    try:
+        fd = os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            if time.time() - guard.stat().st_mtime > LOCK_STALE_SECONDS:
+                guard.unlink(missing_ok=True)             # a builder died while breaking: do not wait for it forever
+        except OSError:
+            pass
+        return
+    except OSError:
+        return
+    try:
+        os.close(fd)
+        try:
+            if time.time() - lock.stat().st_mtime > LOCK_STALE_SECONDS:      # checked under the guard: it may be a new lock now
+                lock.unlink(missing_ok=True)
+        except OSError:
+            pass
+    finally:
+        guard.unlink(missing_ok=True)
+
+
 @contextmanager
 def output_lock(out: Path) -> Iterator[None]:
     """One writer at a time per output file, across processes: the stale check and the replace must not interleave with another build's.
@@ -258,7 +287,7 @@ def output_lock(out: Path) -> Iterator[None]:
             except OSError:
                 continue                                  # it was just released: try again at once
             if age > LOCK_STALE_SECONDS:
-                lock.unlink(missing_ok=True)
+                _break_stale(lock)
                 continue
             if time.monotonic() > deadline:
                 raise BuildError(f"another build is writing {out} (lock file {lock.name}); try again, or delete the lock if no build is running") from None

@@ -56,6 +56,7 @@ The batch was pasted by the person and fixed on `fix/r2-page` (commit 2ff29f2), 
 
 | ID | Area | Decision | Test |
 |---|---|---|---|
+| R2-02 | one drug name sold in more than one unit stopped the real build (12 names on 2026-12-02) | Decided by the owner on 2026-12-05: price it in the most common unit, the alphabetically first on a tie, print how many names; documented in `docs/drugs-schema.md` and AGENTS.md checklist item 3 | `test_build.py` mixed-unit tests |
 | R2-03 | copied list from the sample file | Fixed: it says it is a sample, through the agent too | R2-03 (two tests) |
 | R2-04 | Cost Plus shipping or fee quoted on the page | Fixed: no fixed figure | `test_site_pages.py` R2-04 |
 | R2-05 | "patient not covered" and "drug not covered" together | Fixed: both explanations kept | R2-05 |
@@ -109,6 +110,20 @@ Honest limit: the CLI reviews of this round were rate-limited, so the stacked br
 | 25 | `test_site_pages.py:127` | Minor | The cache-version test counted URLs, not versions per asset | Fixed: a per-asset test; the version moved to `2026120523` |
 
 The pull request also holds `fix/r2-etl` and `feat/t8-weekly-refresh`, merged in. Not checked by a person in a browser: the scan card start state, the list "See price" warning, the notice script button. Listed for the hand checks.
+
+### R4: CodeRabbit on pull request 7, second pass (reviewed commit 108d4b2), 2026-12-05
+
+CodeRabbit confirmed 12 of the R3 fixes as addressed and raised 7 new findings (1 Major, 6 Minor). **All 7 valid, all fixed.** Tests are named `R4 ...` or are in `tests/test_build.py`.
+
+| Where | Severity | Finding | Change |
+|---|---|---|---|
+| `build.py:261` | Major | Stale-lock cleanup could delete another builder's new lock | `_break_stale`: a second O_EXCL guard, and the age is checked again under it; tests for a replaced lock and a dead guard |
+| `AGENTS.md:175` | Minor | Checklist said class/OTC ties are counted; they are not | Rule text now says only mixed-unit names are counted |
+| `docs/review-findings.md:73` | Minor | AGENTS.md cited an R2-02 row that did not exist | Row R2-02 added to the R2 table |
+| `rx-app.js:688` | Minor | A scanned reason did not refresh the scripts when that medicine was already open | `select` of the open medicine redraws the tabs and scripts |
+| `rx.js:693` | Minor | `BITARTRATE-ACETAMINOPHEN` on the row vs two words on the prescription | Both sides split on space, hyphen and slash |
+| `rx.js:960` | Minor | "warfarin 15 mg 5 tablets" returned no medicine | A number followed by a count word is not checked as a strength; it is reported in `ignored_words` |
+| `rx.js:1093` | Minor | The ASSUMED flag stayed when the agent repeated the same number | Inherited means no `quantity` argument was given |
 
 ### R1 follow-up: SEO (requested by the person, not a review finding)
 

@@ -1842,3 +1842,28 @@ test('R3 the tool text says the missing unit is assumed and flagged, in the sche
   assert.doesNotMatch(t.description, /Nothing is guessed/);
   assert.match(JSON.stringify(t.inputSchema), /ASSUMED/);
 });
+
+// --- CodeRabbit on PR 7, second pass (R4) ----------------------------------------------------------------------------------------------
+
+test('R4 a count after a strength does not hide the medicine ("warfarin 15 mg 5 tablets"), and a wrong strength still does', () => {
+  const rows = [plain('WARFARIN 15 MG TABLET')];
+  const r = RX.resolveMedicine(rows, 'warfarin 15 mg 5 tablets');
+  assert.equal(r.status, 'one');
+  assert.ok(r.ignored.includes('5'));
+  assert.equal(RX.resolveMedicine(rows, 'warfarin 5 mg for 90 tablets').status, 'none');
+});
+
+test('R4 a combination named with a hyphen on the row and spaces on the prescription is the same combination', () => {
+  const rows = [plain('HYDROCODONE BITARTRATE-ACETAMINOPHEN 5-325 MG TABLET')];
+  assert.equal(RX.matchScan(rows, { drug: 'Hydrocodone Bitartrate Acetaminophen', strength: '5-325 mg', form: 'tablet' }).exact, true);
+  assert.equal(RX.matchScan([plain('LISINOPRIL 10 MG TABLET')], { drug: 'Lisinopril Hydrochlorothiazide', strength: '10 mg', form: 'tablet' }).exact, false);
+});
+
+test('R4 rx_price keeps the ASSUMED warning only when the quantity was inherited, even if the agent repeats the same number', async () => {
+  const d = byName('LISINOPRIL 10 MG TABLET');
+  const h = agentHost({ getSelected: () => ({ drug: d, qty: 90, assumed: true, note: 'guessed' }) });
+  assert.equal((await h.call('rx_price', {})).quantity_assumed, true);
+  const same = await h.call('rx_price', { quantity: 90 });
+  assert.equal(same.quantity, 90);
+  assert.equal(same.quantity_assumed, undefined, 'the agent chose 90 itself');
+});

@@ -171,8 +171,9 @@ A coding task is done only when all of these hold. Findings come from any review
    not JSON, wrong shape or types, empty, huge, negative, blank price, non-numeric price. Each ends in `Error: ...`
    and a non-zero exit (Python) or a designed message (page); never a traceback or a half result.
 3. **Ambiguity is an error, not a guess** (two CSV files, two rows that tie, two drugs with the same name).
-   One documented exception: when a drug name is sold in more than one pricing unit, or its rows tie on class or OTC flag, the build prices
-   it in the most common unit (the alphabetically first on a tie), prints how many names that applies to, and `docs/drugs-schema.md` says so.
+   One documented exception: when a drug name is sold in more than one pricing unit, the build prices
+   it in the most common unit (the alphabetically first on a tie) and prints how many such names there are (a tie on class or OTC flag is
+   resolved the same way, deterministically, and is not counted), and `docs/drugs-schema.md` says so.
    Reason: failing on it would stop the build for the real file (12 names on 2026-12-02); decided by the owner on 2026-12-05 (`docs/review-findings.md` R2-02).
 4. **One source of truth.** Search for an existing helper, constant or regex before writing a new one.
 5. **Every fix has a test that fails without it.** At-the-limit cases are tested, not only over and under.

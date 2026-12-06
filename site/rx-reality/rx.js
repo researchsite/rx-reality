@@ -693,8 +693,9 @@
     var haveWords = String(rowName).toLowerCase().split(/\s+/);
     if (!want || plain(want) !== plain(haveWords[0])) return false;
     // A second ingredient on the prescription ("lisinopril hydrochlorothiazide") that the row does not name makes the row a candidate, not the medicine.
-    return scanWords(scanDrug).split(' ').slice(1).every(function (w) {
-      return /\d/.test(w) || has(NOT_AN_INGREDIENT, w) || haveWords.some(function (h) { return plain(h) === plain(w); });
+    var haveTokens = String(rowName).toLowerCase().split(/[\s\-\/]+/);      // HYDROCODONE BITARTRATE-ACETAMINOPHEN: two words, as on a prescription
+    return scanWords(scanDrug).split(/[\s\-\/]+/).slice(1).every(function (w) {
+      return /\d/.test(w) || has(NOT_AN_INGREDIENT, w) || haveTokens.some(function (h) { return plain(h) === plain(w); });
     });
   }
   // Words after the first one that are a salt, a release type or a form, not another medicine.
@@ -956,11 +957,18 @@
     if (found.length) return { status: 'many', candidates: found.slice(0, 8), total: found.length, searchedFor: qn };
     if (rough.length) return { status: 'none', candidates: [], total: 0 };      // rows have the words but another strength: not offered as that medicine
     var r = relaxedRows(drugs, qn);                                              // no row has every word: offer the rows that have the words that matter
-    var kept = r.words.join(' ');
+    var keptTokens = r.words.slice(), counts = [];
+    keptTokens = keptTokens.filter(function (w) {                                 // "warfarin 15 mg 5 tablets": the 5 is a count that matched inside 15, not a strength
+      var qt = qn.split(' ').filter(Boolean), i = qt.indexOf(w);
+      var isCount = /^\d+$/.test(w) && i !== -1 && i + 1 < qt.length && COUNT_WORD.test(qt[i + 1]);
+      if (isCount) counts.push(w);
+      return !isCount;
+    });
+    var kept = keptTokens.join(' ');
     r.rows = r.rows.filter(function (d) { return strengthAgrees(kept, d.n); });   // the kept words must still name the row's own strength ("warfarin 5" is not 15 mg)
     if (!r.rows.length) return { status: 'none', candidates: [], total: 0 };
     if (r.rows.length === 1 && onlyAmounts(qn, r.droppedAll)) {
-      return { status: 'one', drug: r.rows[0], candidates: r.rows, total: 1, searchedFor: r.words.join(' '), ignored: r.dropped };     // "... 20 mg for 90 tablets": one medicine, and an amount to ask about
+      return { status: 'one', drug: r.rows[0], candidates: r.rows, total: 1, searchedFor: kept, ignored: counts.concat(r.dropped) };     // "... 20 mg for 90 tablets": one medicine, and an amount to ask about
     }
     return r.rows.length ? { status: 'many', relaxed: true, candidates: r.rows.slice(0, 8), total: r.rows.length, searchedFor: r.words.join(' '), dropped: r.dropped } : { status: 'none', candidates: [], total: 0 };
   }
@@ -1090,7 +1098,7 @@
           if (!q) return agentFail(BAD_QTY);
           var out = priceOf(r.drug, q.qty, data.as_of, data.source);
           out.quantity_was_defaulted = q.defaulted;
-          var assumedQty = !!(r.fromPage && r.assumed && q.qty === r.qty);      // the card's own made-up amount, not one the agent supplied
+          var assumedQty = !!(r.fromPage && r.assumed && (a.quantity === undefined || a.quantity === null || a.quantity === ''));      // the card's own made-up amount, not one the agent supplied
           if (assumedQty) out.quantity_assumed = true;
           if (r.ignored) out.ignored_words = r.ignored;
           if (r.fromPage) out.used_page_selection = true;

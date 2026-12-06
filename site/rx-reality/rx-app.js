@@ -282,7 +282,7 @@
   // ---------------------------------------------------------------------------------------------------------------
   // The price card
   function select(d) {
-    if (d === S.drug) { focusDetail(); return; }
+    if (d === S.drug) { aiReset(); renderTabs(); renderHandoff(); focusDetail(); return; }      // the same medicine, maybe with a new reason (a scanned notice): redraw the scripts
     copyEpoch += 1;                                 // another medicine: an older Copy answer is about the old text
     cpAttempt += 1;
     var wasAssumed = S.qtyAssumed;

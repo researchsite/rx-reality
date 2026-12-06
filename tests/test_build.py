@@ -460,3 +460,33 @@ def test_a_repeated_column_name_is_an_error_not_a_second_price_that_wins(tmp_pat
     with pytest.raises(BuildError, match="repeats a column: NADAC Per Unit"):
         build_nadac(out, p)
     assert out.read_text(encoding="utf-8") == "OLD"
+
+
+def test_a_stale_lock_that_a_faster_builder_replaced_is_not_deleted(tmp_path: Path) -> None:
+    """CodeRabbit PR 7: builder B saw the old stale lock, builder A replaced it with a live one; B must leave A's lock alone."""
+    from rxreality.build import _break_stale
+
+    lock = tmp_path / "drugs.json.lock"
+    lock.write_text("123")                                  # fresh: A's new lock
+    _break_stale(lock)
+    assert lock.exists()
+    old = time.time() - build_module.LOCK_STALE_SECONDS - 60
+    os.utime(lock, (old, old))
+    _break_stale(lock)                                      # really stale: removed
+    assert not lock.exists()
+    assert not (tmp_path / "drugs.json.lock.break").exists(), "the guard is released"
+
+
+def test_a_leftover_break_guard_from_a_dead_builder_does_not_block_forever(tmp_path: Path) -> None:
+    from rxreality.build import _break_stale
+
+    lock = tmp_path / "x.lock"
+    guard = tmp_path / "x.lock.break"
+    old = time.time() - build_module.LOCK_STALE_SECONDS - 60
+    for p in (lock, guard):
+        p.write_text("1")
+        os.utime(p, (old, old))
+    _break_stale(lock)                                      # sees the dead guard and clears it
+    assert lock.exists() and not guard.exists()
+    _break_stale(lock)                                      # next try breaks the stale lock
+    assert not lock.exists()
