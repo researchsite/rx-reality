@@ -283,7 +283,7 @@
   // ---------------------------------------------------------------------------------------------------------------
   // The price card
   function select(d) {
-    var pend = S.pendingReason && RX.scanWords(d.n).split(' ')[0] === S.pendingReason.word ? S.pendingReason : null;   // a scanned notice's reason, only for ITS medicine
+    var pend = S.pendingReason && RX.ingredientVerified(S.pendingReason.medicine, d.n) ? S.pendingReason : null;   // a scanned notice's reason, only for ITS medicine
     if (pend) S.pendingReason = null;
     if (d === S.drug) {
       if (pend) setReason(pend.reason);              // the reason changed: redraw the scripts and drop a rewrite made for the old one
@@ -692,7 +692,7 @@
         var b = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, forMedicine ? 'Find this medicine, then show the script' : 'Show the script for this');
         b.addEventListener('click', function () {
           if (forMedicine) {
-            S.pendingReason = { reason: m.reason, word: RX.scanWords(forMedicine).split(' ')[0] };      // applied when that medicine is picked, never to another one
+            S.pendingReason = { reason: m.reason, medicine: forMedicine };      // applied when that medicine is picked, never to another one
             goSearch(forMedicine);
             note.textContent = 'Pick the row for ' + forMedicine + ' on the "Price a medicine" tab. The script will use this reason.';
             denyNotes.push(note);

@@ -140,6 +140,16 @@ New findings: 6 Major, 1 Minor, plus 2 notes on the log. The rows already marked
 | `rx-app.js:688` (R4 follow-up) | Minor | The reason was global, so one notice's reason could reach another medicine's script | The reason waits (`pendingReason`) and applies only when the notice's own medicine is picked. Test `test_a_scanned_reason_waits_...` |
 | `docs/review-findings.md` | Minor | R2 "rest" row claimed Fixed without per-finding evidence; R4 rows had no test for the redraw | The R2 row now says it is not individually verified; the redraw is pinned by the new page test |
 
+### R6: CodeRabbit on pull request 7, fourth pass (reviewed commit 6bca89a), 2026-12-05
+
+3 new findings (1 Major, 2 Minor). The `CodeRabbit` check finished green. **All valid, all fixed.** Tests are named `R6 ...`.
+
+| Where | Severity | Finding | Change and test |
+|---|---|---|---|
+| `rx.js:712` | Major | "Metoprolol extended release" was exact for the plain tartrate row | A release kind (extended, delayed, dissolving) must match both ways between the scan and the row; XL and ER count as the same kind. Test `R6 a release qualifier` |
+| `rx.js:978` | Minor | `humulin 50 unit`: "50 unit" dropped as a count, then the 500-unit vial was priced | `unit(s)` is no longer a count word (it is a strength unit as often as a count). Test `R6 "unit" is a strength unit` |
+| `review-findings.md:140` | Minor | A notice's reason matched on the first word, so amlodipine reached a combination row | The reason now waits for a row that passes the same `ingredientVerified` check as a scan. Test `R6 a notice for amlodipine` |
+
 ### R1 follow-up: SEO (requested by the person, not a review finding)
 
 Title, description, canonical, robots, Open Graph (with a 1200 x 630 share image), Twitter card, JSON-LD (`WebApplication`, `FAQPage`, `BreadcrumbList`) and a visible FAQ whose text equals the structured data. Tested in `tests/test_seo.py`. Not done here (the site repo, not this one): `sitemap.xml`, `llms.txt`, the page's entry in the site's own search index, and `webmcp:*` page typing in `rw-nav.js`.

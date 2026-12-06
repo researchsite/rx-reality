@@ -1892,3 +1892,27 @@ test('R5 a scan of one half of a combination is a candidate, a scan of the whole
   assert.equal(RX.matchScan(rows, { drug: 'Hydrocodone-Acetaminophen', strength: '5-325 mg', form: 'tablet' }).exact, true);
   assert.equal(RX.matchScan([plain('LOSARTAN-HYDROCHLOROTHIAZIDE 50-12.5 MG TABLET')], { drug: 'Losartan', strength: '50 mg', form: 'tablet' }).exact, false);
 });
+
+// --- CodeRabbit on PR 7, fourth pass (R6) ----------------------------------------------------------------------------------------------
+
+test('R6 a release qualifier must agree both ways: "extended release" is not the plain tablet, and a plain scan is not the ER row', () => {
+  const plainRow = [plain('METOPROLOL TARTRATE 50 MG TABLET')];
+  assert.equal(RX.matchScan(plainRow, { drug: 'Metoprolol extended release', strength: '50 mg', form: 'tablet' }).exact, false);
+  assert.equal(RX.matchScan(plainRow, { drug: 'Metoprolol Tartrate', strength: '50 mg', form: 'tablet' }).exact, true);
+  const er = [plain('METOPROLOL SUCCINATE ER 50 MG TABLET')];
+  assert.equal(RX.matchScan(er, { drug: 'Metoprolol Succinate', strength: '50 mg', form: 'tablet' }).exact, false);
+  assert.equal(RX.matchScan(er, { drug: 'Metoprolol Succinate ER', strength: '50 mg', form: 'tablet' }).exact, true);
+  assert.equal(RX.matchScan(er, { drug: 'Metoprolol XL', strength: '50 mg', form: 'tablet' }).exact, true, 'XL and ER are the same kind');
+});
+
+test('R6 "unit" is a strength unit as often as a count: "humulin 50 unit" never becomes the 500-unit vial', () => {
+  const rows = [plain('HUMULIN R 500 UNIT/ML VIAL')];
+  assert.notEqual(RX.resolveMedicine(rows, 'humulin 50 unit').status, 'one');
+  assert.equal(RX.resolveMedicine(rows, 'humulin 500 unit').status, 'one');
+});
+
+test('R6 a notice for amlodipine does not claim an amlodipine combination row', () => {
+  assert.equal(RX.ingredientVerified('Amlodipine', 'AMLODIPINE BESYLATE 5 MG TABLET'), true);
+  assert.equal(RX.ingredientVerified('Amlodipine', 'AMLODIPINE-BENAZEPRIL 5-10 MG CAPSULE'), false);
+  assert.equal(RX.ingredientVerified('Amlodipine', 'AMLODIPINE-VALSARTAN 5-160 MG TABLET'), false);
+});

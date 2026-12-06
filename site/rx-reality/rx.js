@@ -687,6 +687,15 @@
   function strengthAgrees(query, name) { return numbersAgree(query, name) && pairsAgree(query, name); }
 
   // Only a row whose own first word IS the prescribed medicine counts as verified: LOSARTAN-HYDROCHLOROTHIAZIDE is not "losartan".
+  // How a tablet releases: plain, extended (ER, XL, SR, CR, XR, LA), delayed (DR) or one that dissolves or is chewed. Different kinds are different products and prices.
+  function releaseKind(tokens) {
+    var kinds = [];
+    tokens.forEach(function (w) {
+      var k = /^(?:er|xl|sr|cr|xr|la|extended|xt)$/.test(w) ? 'extended' : /^(?:dr|delayed|ec)$/.test(w) ? 'delayed' : /^(?:odt|chewable|chew)$/.test(w) ? 'dissolving' : null;
+      if (k && kinds.indexOf(k) === -1) kinds.push(k);
+    });
+    return kinds.sort().join('+');
+  }
   function ingredientVerified(scanDrug, rowName) {
     var plain = function (w) { return String(w).toLowerCase().replace(/s$/, ''); };
     var want = scanWords(scanDrug).split(' ')[0];
@@ -699,6 +708,7 @@
       return /\d/.test(w) || has(NOT_AN_INGREDIENT, w) || haveTokens.some(function (h) { return plain(h) === plain(w); });
     });
     if (!scanOk) return false;
+    if (releaseKind(scanTokens) !== releaseKind(String(rowName).toLowerCase().split(/[\s\-\/]+/))) return false;      // "extended release" is not the plain tablet, and the plain scan is not the ER row
     // And the other way round: the row's own ingredients (the words before its first number) must all be on the prescription, or a scan of
     // "hydrocodone bitartrate" would be priced as HYDROCODONE BITARTRATE-ACETAMINOPHEN.
     for (var i = 1; i < haveTokens.length && !/\d/.test(haveTokens[i]); i++) {
@@ -924,7 +934,7 @@
   // "atorvastatin 20" (nothing is named "... 90"). What is found is only ever offered as candidates, never picked.
   var AMOUNT_WORD = /^(?:\d+(?:\.\d+)?|tablets?|capsules?|pills?|patch(?:es)?|grams?|g|mls?|units?|doses?|days?|pens?|tubes?|bottles?|boxes?|weeks?|months?)$/;
   // A dropped number is an amount to ask about only when a count word follows it ("90 tablets"); "20 mg" is a strength this data does not have, and must not become the 10 mg row.
-  var COUNT_WORD = /^(?:tablets?|capsules?|pills?|patch(?:es)?|units?|doses?|days?|pens?|tubes?|bottles?|boxes?|weeks?|months?)$/;
+  var COUNT_WORD = /^(?:tablets?|capsules?|pills?|patch(?:es)?|doses?|days?|pens?|tubes?|bottles?|boxes?|weeks?|months?)$/;      // not "unit(s)": it is a strength unit (50 units/mL) as often as a count
   function onlyAmounts(query, dropped) {
     var tokens = query.split(' ').filter(Boolean);
     return dropped.length > 0 && dropped.every(function (w) {
@@ -1320,7 +1330,7 @@
     DENIAL_SCAN_SCHEMA: DENIAL_SCAN_SCHEMA, SAMPLE_REJECTIONS: SAMPLE_REJECTIONS, denialScanPrompt: denialScanPrompt, parseDenialScan: parseDenialScan,
     MARGIN_PERCENT: MARGIN_PERCENT, FORMULA_SHORT: FORMULA_SHORT, GLOSSARY: GLOSSARY, KIND_TERM: KIND_TERM, UNIT_TERM: UNIT_TERM, termHelp: termHelp, TAB_IDS: TAB_IDS, parseMode: parseMode, isModeHash: isModeHash, buildHash: buildHash,
     LIST_MAX: LIST_MAX, listAdd: listAdd, listRemove: listRemove, listSetQty: listSetQty, listView: listView, listText: listText, SAMPLE_SCAN: SAMPLE_SCAN, scanPrompt: scanPrompt, parseScan: parseScan, matchScan: matchScan, scanWords: scanWords,
-    resolveMedicine: resolveMedicine, agentTools: agentTools, cleanQuery: cleanQuery, findMedicines: findMedicines, agentManifest: agentManifest, AGENT_TOOL_NAMES: AGENT_TOOL_NAMES, FORMULA_TEXT: FORMULA_TEXT,
+    resolveMedicine: resolveMedicine, agentTools: agentTools, cleanQuery: cleanQuery, ingredientVerified: ingredientVerified, findMedicines: findMedicines, agentManifest: agentManifest, AGENT_TOOL_NAMES: AGENT_TOOL_NAMES, FORMULA_TEXT: FORMULA_TEXT,
     reasonKey: reasonKey, handoff: handoff, copyText: copyText,
     cleanBlock: cleanBlock, aiPrompt: aiPrompt, aiReplyOk: aiReplyOk, fixedRequest: fixedRequest, fillDoctorName: fillDoctorName, describeAiError: describeAiError, AI_NOTE_MAX: AI_NOTE_MAX, DOCTOR_NAME_MAX: DOCTOR_NAME_MAX, DEFAULT_REASON: DEFAULT_REASON
   };
