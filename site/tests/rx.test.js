@@ -31,7 +31,7 @@ test('calcPrices edge case: zero quantity keeps only the dispensing fee, no NaN'
 
 test('cleanQty: whole number 1..MAX_QTY, else the unit default (empty, zero, negative, text, fraction, over the cap)', () => {
   assert.equal(RX.cleanQty('', 'EA'), 30);
-  assert.equal(RX.cleanQty(0, 'GM'), 15);
+  assert.equal(RX.cleanQty(0, 'GM'), 1);
   assert.equal(RX.cleanQty(-5, 'ML'), 30);
   assert.equal(RX.cleanQty('abc', 'EA'), 30);
   assert.equal(RX.cleanQty(2.9, 'EA'), 2);
@@ -43,7 +43,7 @@ test('cleanQty: whole number 1..MAX_QTY, else the unit default (empty, zero, neg
 
 test('unit presets match the PRD (FR-2.2)', () => {
   assert.deepEqual(RX.UNIT_PRESETS.EA.presets, [30, 60, 90]);
-  assert.deepEqual(RX.UNIT_PRESETS.GM.presets, [5, 15, 30]);
+  assert.deepEqual(RX.UNIT_PRESETS.GM.presets, [1, 5, 15, 30]);
   assert.deepEqual(RX.UNIT_PRESETS.ML.presets, [10, 30, 100]);
 });
 
@@ -262,7 +262,7 @@ test('cardModel: wholesale = p x qty and fair cash = RX.calcPrices (the same num
   assert.equal(m.wholesale, RX.money(0.528 * 15));
   assert.equal(m.fairCash, RX.money(RX.calcPrices(0.528, 15).fairCash));
   assert.equal(m.perUnit, '$0.528 / GM');
-  assert.deepEqual(m.presets, [5, 15, 30]);
+  assert.deepEqual(m.presets, [1, 5, 15, 30]);
   assert.match(m.asOfNote, /as of 2026-12-02/);
   assert.equal(m.saving, null);
 });
@@ -289,7 +289,7 @@ test('cardModel: a very long or hostile name is cleaned, not trusted', () => {
 
 test('qtyForUnit keeps the quantity within a unit and resets across units', () => {
   assert.equal(RX.qtyForUnit(60, 'EA', 'EA'), 60);
-  assert.equal(RX.qtyForUnit(60, 'EA', 'GM'), 15);
+  assert.equal(RX.qtyForUnit(60, 'EA', 'GM'), 1);
   assert.equal(RX.qtyForUnit(60, 'GM', 'ML'), 30);
 });
 
@@ -551,7 +551,7 @@ test('parseQty and cleanQty reject exponent, hex and binary spellings (one parse
   });
   assert.equal(RX.cleanQty('12', 'EA'), 12);
   assert.equal(RX.cleanQty(12.7, 'GM'), 12);
-  assert.equal(RX.cleanQty(Infinity, 'GM'), 15);
+  assert.equal(RX.cleanQty(Infinity, 'GM'), 1);
   assert.equal(RX.cleanQty(' 0 ', 'ML'), 30);
 });
 
@@ -1915,4 +1915,20 @@ test('R6 a notice for amlodipine does not claim an amlodipine combination row', 
   assert.equal(RX.ingredientVerified('Amlodipine', 'AMLODIPINE BESYLATE 5 MG TABLET'), true);
   assert.equal(RX.ingredientVerified('Amlodipine', 'AMLODIPINE-BENAZEPRIL 5-10 MG CAPSULE'), false);
   assert.equal(RX.ingredientVerified('Amlodipine', 'AMLODIPINE-VALSARTAN 5-160 MG TABLET'), false);
+});
+
+test('a cream or ointment starts at 1 gram (the page and an agent that gives no quantity), a tablet at 30', async () => {
+  assert.equal(RX.UNIT_PRESETS.GM.defaultQty, 1);
+  assert.equal(RX.cardModel(byName('ACYCLOVIR 5% OINTMENT')).qty, 1);
+  assert.equal(RX.cardModel(byName('LISINOPRIL 10 MG TABLET')).qty, 30);
+  const r = await agentHost().call('rx_price', { medicine: 'ACYCLOVIR 5% OINTMENT' });
+  assert.equal(r.quantity, 1);
+  assert.equal(r.quantity_was_defaulted, true);
+});
+
+test('R7 the rx_price description quotes the unit defaults from the constants (30 / 1 / 30), not a second copy', () => {
+  const t = RX.agentTools(() => null).find((x) => x.name === 'rx_price');
+  const want = [RX.UNIT_PRESETS.EA, RX.UNIT_PRESETS.GM, RX.UNIT_PRESETS.ML].map((u) => u.defaultQty).join(' / ');
+  assert.equal(want, '30 / 1 / 30');
+  assert.ok(t.description.includes('default for the unit (' + want + ')'));
 });

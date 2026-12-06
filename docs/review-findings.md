@@ -150,6 +150,14 @@ New findings: 6 Major, 1 Minor, plus 2 notes on the log. The rows already marked
 | `rx.js:978` | Minor | `humulin 50 unit`: "50 unit" dropped as a count, then the 500-unit vial was priced | `unit(s)` is no longer a count word (it is a strength unit as often as a count). Test `R6 "unit" is a strength unit` |
 | `review-findings.md:140` | Minor | A notice's reason matched on the first word, so amlodipine reached a combination row | The reason now waits for a row that passes the same `ingredientVerified` check as a scan. Test `R6 a notice for amlodipine` |
 
+### R7: CodeRabbit on pull request 8 (`fix/default-qty-cream`, commit cc5ae5d), 2026-12-05
+
+1 finding (outside the diff). **Valid, fixed.**
+
+| Where | Finding | Change and test |
+|---|---|---|
+| `rx.js:1122` | The `rx_price` description told agents the gram default is 15; it is 1 | The text is built from `UNIT_PRESETS` (30 / 1 / 30), so it cannot drift again; the manifest is regenerated. Test `R7 the rx_price description ...` |
+
 ### R1 follow-up: SEO (requested by the person, not a review finding)
 
 Title, description, canonical, robots, Open Graph (with a 1200 x 630 share image), Twitter card, JSON-LD (`WebApplication`, `FAQPage`, `BreadcrumbList`) and a visible FAQ whose text equals the structured data. Tested in `tests/test_seo.py`. Not done here (the site repo, not this one): `sitemap.xml`, `llms.txt`, the page's entry in the site's own search index, and `webmcp:*` page typing in `rw-nav.js`.
