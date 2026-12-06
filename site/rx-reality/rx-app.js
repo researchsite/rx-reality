@@ -25,6 +25,7 @@
     qtyAssumedNote: '',
     list: [],                         // My list: [{drug, qty}], in memory only
     reason: RX.DEFAULT_REASON,
+    pendingReason: null,              // {reason, word}: the reason of a scanned notice, waiting for its medicine to be picked
     aiRaw: '',                        // the model's answer with [NAME] still in it, so the doctor's name can change after
     shown: {}                         // what is on screen per text box: Copy reads THIS, not a second copy (rule 9)
   };
@@ -282,7 +283,13 @@
   // ---------------------------------------------------------------------------------------------------------------
   // The price card
   function select(d) {
-    if (d === S.drug) { aiReset(); renderTabs(); renderHandoff(); focusDetail(); return; }      // the same medicine, maybe with a new reason (a scanned notice): redraw the scripts
+    var pend = S.pendingReason && RX.scanWords(d.n).split(' ')[0] === S.pendingReason.word ? S.pendingReason : null;   // a scanned notice's reason, only for ITS medicine
+    if (pend) S.pendingReason = null;
+    if (d === S.drug) {
+      if (pend) setReason(pend.reason);              // the reason changed: redraw the scripts and drop a rewrite made for the old one
+      focusDetail();                                 // nothing else changed: a finished rewrite is kept
+      return;
+    }
     copyEpoch += 1;                                 // another medicine: an older Copy answer is about the old text
     cpAttempt += 1;
     var wasAssumed = S.qtyAssumed;
@@ -299,6 +306,7 @@
     renderQtyControls();
     updateCard();
     onSelect();
+    if (pend) setReason(pend.reason);
     render();
     focusDetail();
   }
@@ -684,7 +692,7 @@
         var b = el('button', { type: 'button', className: 'rw-rx-btn rw-rx-btn--small' }, forMedicine ? 'Find this medicine, then show the script' : 'Show the script for this');
         b.addEventListener('click', function () {
           if (forMedicine) {
-            S.reason = m.reason;
+            S.pendingReason = { reason: m.reason, word: RX.scanWords(forMedicine).split(' ')[0] };      // applied when that medicine is picked, never to another one
             goSearch(forMedicine);
             note.textContent = 'Pick the row for ' + forMedicine + ' on the "Price a medicine" tab. The script will use this reason.';
             denyNotes.push(note);
@@ -1008,6 +1016,7 @@
     renderDenial();
     scanClear();
     S.reason = RX.DEFAULT_REASON;
+    S.pendingReason = null;
     S.drug = null;
     $('rx-detail').hidden = true;
     $('rx-hint').hidden = false;

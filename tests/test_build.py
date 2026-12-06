@@ -1,6 +1,7 @@
 """Aggregation and the fail-loud guard (AGENTS.md rules 4, 11; T2 acceptance criteria 3 to 7)."""
 
 import csv
+import errno
 import gzip
 import json
 import os
@@ -373,7 +374,7 @@ def test_a_malformed_quote_leaves_the_existing_output_untouched(tmp_path: Path) 
     with pytest.raises(BuildError):
         build_nadac(out, p)
     assert out.read_text(encoding="utf-8") == "OLD"
-    assert not out.with_name("drugs.json.lock").exists(), "the lock is released after a failure"
+    assert _lock_is_free(out), "the lock is released after a failure"
 
 
 def _two_snapshots(tmp_path: Path) -> tuple[Path, Path]:
@@ -411,7 +412,7 @@ def test_an_older_snapshot_paused_after_its_check_cannot_roll_back_a_newer_one(t
     second.join(20)
     assert json.loads(out.read_text(encoding="utf-8"))["as_of"] == "2026-12-09"
     assert errors == []
-    assert not out.with_name("drugs.json.lock").exists()
+    assert _lock_is_free(out)
 
 
 def test_the_newer_snapshot_first_then_the_older_is_refused(tmp_path: Path) -> None:
@@ -426,24 +427,72 @@ def test_the_newer_snapshot_first_then_the_older_is_refused(tmp_path: Path) -> N
 def test_a_build_waits_for_a_lock_and_gives_up_with_a_clear_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     out = tmp_path / "drugs.json"
     older, _ = _two_snapshots(tmp_path)
-    lock = out.with_name("drugs.json.lock")
-    lock.write_text("1", encoding="utf-8")
+    held = os.open(out.with_name("drugs.json.lock"), os.O_CREAT | os.O_RDWR)
+    assert build_module._lock_fd(held)                       # another builder holds the lock
     monkeypatch.setattr(build_module, "LOCK_WAIT_SECONDS", 0.2)
-    with pytest.raises(BuildError, match="another build is writing"):
-        build_nadac(out, older)
-    assert lock.exists(), "a lock that is not ours is never deleted while it is fresh"
-    assert not out.exists()
+    try:
+        with pytest.raises(BuildError, match="another build is writing"):
+            build_nadac(out, older)
+        assert not out.exists()
+    finally:
+        build_module._unlock_fd(held)
+        os.close(held)
+    build_nadac(out, older)                                  # once it lets go, the same build works
+    assert out.is_file()
 
 
-def test_a_stale_lock_from_a_dead_build_is_removed(tmp_path: Path) -> None:
+def test_a_lock_left_behind_by_a_dead_build_does_not_block(tmp_path: Path) -> None:
+    """CodeRabbit PR 7: file-based locks needed stale cleanup, and cleanup raced. An OS lock dies with its holder, so a leftover file is just a file."""
     out = tmp_path / "drugs.json"
     older, _ = _two_snapshots(tmp_path)
-    lock = out.with_name("drugs.json.lock")
-    lock.write_text("999999", encoding="utf-8")
-    long_ago = time.time() - build_module.LOCK_STALE_SECONDS - 60
-    os.utime(lock, (long_ago, long_ago))
+    out.with_name("drugs.json.lock").write_text("999999", encoding="utf-8")
     build_nadac(out, older)
-    assert out.is_file() and not lock.exists()
+    assert out.is_file()
+
+
+def test_a_lock_error_that_is_not_contention_is_reported_at_once_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    out = tmp_path / "drugs.json"
+    older, _ = _two_snapshots(tmp_path)
+    calls = []
+
+    def broken(fd: int) -> bool:
+        calls.append(fd)
+        raise PermissionError(errno.EPERM, "not allowed")
+
+    monkeypatch.setattr(build_module, "_lock_fd", broken)
+    with pytest.raises(BuildError, match="could not lock"):
+        build_nadac(out, older)
+    assert len(calls) == 1 and not out.exists()
+
+
+def test_two_threads_never_hold_the_lock_together(tmp_path: Path) -> None:
+    out = tmp_path / "drugs.json"
+    inside = []
+    overlap = []
+
+    def work() -> None:
+        with build_module.output_lock(out):
+            inside.append(1)
+            if len(inside) > 1:
+                overlap.append(True)
+            time.sleep(0.05)
+            inside.pop()
+
+    threads = [threading.Thread(target=work) for _ in range(4)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(20)
+    assert overlap == []
+
+
+def _lock_is_free(out: Path) -> bool:
+    fd = os.open(out.with_name(out.name + ".lock"), os.O_CREAT | os.O_RDWR)
+    try:
+        return build_module._lock_fd(fd)
+    finally:
+        build_module._unlock_fd(fd)
+        os.close(fd)
 
 
 def test_a_repeated_column_name_is_an_error_not_a_second_price_that_wins(tmp_path: Path) -> None:
@@ -460,33 +509,3 @@ def test_a_repeated_column_name_is_an_error_not_a_second_price_that_wins(tmp_pat
     with pytest.raises(BuildError, match="repeats a column: NADAC Per Unit"):
         build_nadac(out, p)
     assert out.read_text(encoding="utf-8") == "OLD"
-
-
-def test_a_stale_lock_that_a_faster_builder_replaced_is_not_deleted(tmp_path: Path) -> None:
-    """CodeRabbit PR 7: builder B saw the old stale lock, builder A replaced it with a live one; B must leave A's lock alone."""
-    from rxreality.build import _break_stale
-
-    lock = tmp_path / "drugs.json.lock"
-    lock.write_text("123")                                  # fresh: A's new lock
-    _break_stale(lock)
-    assert lock.exists()
-    old = time.time() - build_module.LOCK_STALE_SECONDS - 60
-    os.utime(lock, (old, old))
-    _break_stale(lock)                                      # really stale: removed
-    assert not lock.exists()
-    assert not (tmp_path / "drugs.json.lock.break").exists(), "the guard is released"
-
-
-def test_a_leftover_break_guard_from_a_dead_builder_does_not_block_forever(tmp_path: Path) -> None:
-    from rxreality.build import _break_stale
-
-    lock = tmp_path / "x.lock"
-    guard = tmp_path / "x.lock.break"
-    old = time.time() - build_module.LOCK_STALE_SECONDS - 60
-    for p in (lock, guard):
-        p.write_text("1")
-        os.utime(p, (old, old))
-    _break_stale(lock)                                      # sees the dead guard and clears it
-    assert lock.exists() and not guard.exists()
-    _break_stale(lock)                                      # next try breaks the stale lock
-    assert not lock.exists()

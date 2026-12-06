@@ -5,10 +5,12 @@ Failures raise BuildError; nothing is written to the output unless every check p
 """
 
 import csv
+import errno
 import json
 import os
 import re
 import statistics
+import sys
 import tempfile
 import time
 from collections import Counter, defaultdict
@@ -26,7 +28,6 @@ from rxreality.validate import TYPES, UNITS, validate_drugs
 MIN_DRUGS = 1000
 REPLACE_TRIES = 10
 LOCK_WAIT_SECONDS = 60.0       # how long a build waits for another build that is writing the same output
-LOCK_STALE_SECONDS = 600.0     # a lock file older than this belongs to a build that died
 MAX_SKIPPED_SHARE = 0.05  # more unusable rows than this share of the newest week means the CMS format changed
 SOURCE = "CMS NADAC"
 REQUIRED_COLUMNS = (
@@ -235,33 +236,39 @@ def write_atomic(out: Path, text: str) -> None:
             pass  # a leftover .tmp is harmless; it must not hide the real error
 
 
-def _break_stale(lock: Path) -> None:
-    """Remove a stale lock without deleting a live one that another builder created a moment ago.
+def _lock_fd(fd: int) -> bool:
+    """Take the exclusive OS lock on an open file without waiting. True: ours. False: another process or thread holds it.
 
-    Two builders can both see the same stale file. The one that wins `<lock>.break` looks at the age AGAIN and only then removes it;
-    the other finds the lock fresh (the winner's new one) and leaves it alone.
+    An OS lock goes away when its holder exits or dies, so there is no stale-lock cleanup to race on. Any error other than "someone else
+    holds it" is raised.
     """
-    guard = lock.with_name(lock.name + ".break")
     try:
-        fd = os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        try:
-            if time.time() - guard.stat().st_mtime > LOCK_STALE_SECONDS:
-                guard.unlink(missing_ok=True)             # a builder died while breaking: do not wait for it forever
-        except OSError:
-            pass
-        return
-    except OSError:
-        return
-    try:
-        os.close(fd)
-        try:
-            if time.time() - lock.stat().st_mtime > LOCK_STALE_SECONDS:      # checked under the guard: it may be a new lock now
-                lock.unlink(missing_ok=True)
-        except OSError:
-            pass
-    finally:
-        guard.unlink(missing_ok=True)
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        if e.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)):
+            return False
+        raise
+    return True
+
+
+def _unlock_fd(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 @contextmanager
@@ -269,37 +276,39 @@ def output_lock(out: Path) -> Iterator[None]:
     """One writer at a time per output file, across processes: the stale check and the replace must not interleave with another build's.
 
     Without it two builds can both pass `refuse_older_than` against the same old file, and the one holding the OLDER snapshot can
-    replace the newer one last. The lock is a file made with O_EXCL next to the output; a lock left by a dead build is removed once stale.
+    replace the newer one last. The lock is an OS lock on `<out>.lock`. The file itself is never deleted (deleting it is what lets two
+    builders lock two different files); it stays next to the output, empty and git-ignored.
     """
     lock = out.with_name(out.name + ".lock")
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         raise BuildError(f"could not write {out}: {e}") from e
-    deadline = time.monotonic() + LOCK_WAIT_SECONDS
-    while True:
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            break
-        except FileExistsError:
-            try:
-                age = time.time() - lock.stat().st_mtime
-            except OSError:
-                continue                                  # it was just released: try again at once
-            if age > LOCK_STALE_SECONDS:
-                _break_stale(lock)
-                continue
-            if time.monotonic() > deadline:
-                raise BuildError(f"another build is writing {out} (lock file {lock.name}); try again, or delete the lock if no build is running") from None
-            time.sleep(0.05)
-        except OSError as e:
-            raise BuildError(f"could not lock {out}: {e}") from e
     try:
-        os.write(fd, str(os.getpid()).encode())
-        os.close(fd)
-        yield
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR)
+    except OSError as e:
+        raise BuildError(f"could not lock {out}: {e}") from e
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        while True:
+            try:
+                got = _lock_fd(fd)
+            except OSError as e:                              # a real error (permissions, a filesystem without locks): report it, never spin on it
+                raise BuildError(f"could not lock {out}: {e}") from e
+            if got:
+                break
+            if time.monotonic() > deadline:
+                raise BuildError(f"another build is writing {out} (lock file {lock.name}); try again when it has finished")
+            time.sleep(0.05)
+        try:
+            yield
+        finally:
+            try:
+                _unlock_fd(fd)
+            except OSError:
+                pass                                          # closing the file releases it anyway
     finally:
-        lock.unlink(missing_ok=True)
+        os.close(fd)
 
 
 def refuse_older_than(out: Path, as_of: str) -> None:

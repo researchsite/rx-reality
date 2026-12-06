@@ -694,13 +694,22 @@
     if (!want || plain(want) !== plain(haveWords[0])) return false;
     // A second ingredient on the prescription ("lisinopril hydrochlorothiazide") that the row does not name makes the row a candidate, not the medicine.
     var haveTokens = String(rowName).toLowerCase().split(/[\s\-\/]+/);      // HYDROCODONE BITARTRATE-ACETAMINOPHEN: two words, as on a prescription
-    return scanWords(scanDrug).split(/[\s\-\/]+/).slice(1).every(function (w) {
+    var scanTokens = scanWords(scanDrug).split(/[\s\-\/]+/);
+    var scanOk = scanTokens.slice(1).every(function (w) {
       return /\d/.test(w) || has(NOT_AN_INGREDIENT, w) || haveTokens.some(function (h) { return plain(h) === plain(w); });
     });
+    if (!scanOk) return false;
+    // And the other way round: the row's own ingredients (the words before its first number) must all be on the prescription, or a scan of
+    // "hydrocodone bitartrate" would be priced as HYDROCODONE BITARTRATE-ACETAMINOPHEN.
+    for (var i = 1; i < haveTokens.length && !/\d/.test(haveTokens[i]); i++) {
+      var h = haveTokens[i];
+      if (h && !has(NOT_AN_INGREDIENT, h) && !scanTokens.some(function (w) { return plain(w) === plain(h); })) return false;
+    }
+    return true;
   }
   // Words after the first one that are a salt, a release type or a form, not another medicine.
   var NOT_AN_INGREDIENT = {};
-  ('calcium potassium sodium magnesium hydrochloride hcl hydrobromide besylate maleate tartrate succinate sulfate sulphate mesylate acetate phosphate citrate fumarate nitrate bromide chloride er xl sr cr la xr tablet tablets tab capsule capsules cap oral mg mcg ml gm').split(' ').forEach(function (w) { NOT_AN_INGREDIENT[w] = true; });
+  ('calcium potassium sodium magnesium hydrochloride hcl hydrobromide besylate maleate tartrate succinate sulfate sulphate mesylate acetate phosphate citrate fumarate nitrate bromide chloride bitartrate dihydrate monohydrate anhydrous hydrate disodium er xl sr cr la xr dr odt chewable delayed extended release tablet tablets tab capsule capsules cap oral mg mcg ml gm').split(' ').forEach(function (w) { NOT_AN_INGREDIENT[w] = true; });
 
   // What a prescription's quantity counts: a plain count (tablets, patches, units, or the word "count"), unknown (no unit was given: never assumed), grams, millilitres, a device that is one priced piece (inhaler, pen,
   // vial), or any other package (bottle, box, tube, pack, kit, pump: how many pieces or doses are in it is not known).
@@ -951,26 +960,37 @@
     if (exact.length === 1) return { status: 'one', drug: exact[0], candidates: exact, total: 1 };
     var qn = cleanQuery(text).replace(/(\d)([a-z])/g, '$1 $2');      // "What does acyclovir cost?" -> "acyclovir"; "5mg" and "5 mg" are the same question
     if (!hasRealWord(qn)) return { status: 'none', candidates: [], total: 0 };
-    var rough = rankSearch(drugs, qn, Infinity);
-    var found = rough.filter(function (d) { return strengthAgrees(qn, d.n); });     // "warfarin 5" is not WARFARIN 15 MG, "drug 5 mg" is not 5 MCG/10 MG
-    if (found.length === 1) return { status: 'one', drug: found[0], candidates: found, total: 1, searchedFor: qn };
-    if (found.length) return { status: 'many', candidates: found.slice(0, 8), total: found.length, searchedFor: qn };
-    if (rough.length) return { status: 'none', candidates: [], total: 0 };      // rows have the words but another strength: not offered as that medicine
-    var r = relaxedRows(drugs, qn);                                              // no row has every word: offer the rows that have the words that matter
-    var keptTokens = r.words.slice(), counts = [];
-    keptTokens = keptTokens.filter(function (w) {                                 // "warfarin 15 mg 5 tablets": the 5 is a count that matched inside 15, not a strength
-      var qt = qn.split(' ').filter(Boolean), i = qt.indexOf(w);
-      var isCount = /^\d+$/.test(w) && i !== -1 && i + 1 < qt.length && COUNT_WORD.test(qt[i + 1]);
-      if (isCount) counts.push(w);
-      return !isCount;
-    });
-    var kept = keptTokens.join(' ');
-    r.rows = r.rows.filter(function (d) { return strengthAgrees(kept, d.n); });   // the kept words must still name the row's own strength ("warfarin 5" is not 15 mg)
-    if (!r.rows.length) return { status: 'none', candidates: [], total: 0 };
-    if (r.rows.length === 1 && onlyAmounts(qn, r.droppedAll)) {
-      return { status: 'one', drug: r.rows[0], candidates: r.rows, total: 1, searchedFor: kept, ignored: counts.concat(r.dropped) };     // "... 20 mg for 90 tablets": one medicine, and an amount to ask about
+    // One try with a question as asked. rows that have every word, then those whose strength agrees with every number of it.
+    function attempt(q, ignored) {
+      var rough = rankSearch(drugs, q, Infinity);
+      var found = rough.filter(function (d) { return strengthAgrees(q, d.n); });     // "warfarin 5" is not WARFARIN 15 MG, "drug 5 mg" is not 5 MCG/10 MG
+      if (found.length === 1) return { status: 'one', drug: found[0], candidates: found, total: 1, searchedFor: q, ignored: ignored };
+      if (found.length) return { status: 'many', candidates: found.slice(0, 8), total: found.length, searchedFor: q, ignored: ignored };
+      if (rough.length) return { status: 'none', candidates: [], total: 0 };      // rows have the words but another strength: not offered as that medicine
+      return null;
     }
-    return r.rows.length ? { status: 'many', relaxed: true, candidates: r.rows.slice(0, 8), total: r.rows.length, searchedFor: r.words.join(' '), dropped: r.dropped } : { status: 'none', candidates: [], total: 0 };
+    var first = attempt(qn, undefined);
+    if (first && first.status !== 'none') return first;
+    // "warfarin 15 mg 5 tablets": a number followed by a count word is an amount, taken out by its own position (the other 5 of
+    // "warfarin 5 tablets 5 mg" stays a strength) BEFORE any row is chosen, so the rows it would have hidden are back in.
+    var tokens = qn.split(' ').filter(Boolean), kept = [], counts = [];
+    for (var i = 0; i < tokens.length; i++) {
+      if (/^\d+(?:\.\d+)?$/.test(tokens[i]) && i + 1 < tokens.length && COUNT_WORD.test(tokens[i + 1])) { counts.push(tokens[i], tokens[i + 1]); i += 1; } else kept.push(tokens[i]);
+    }
+    var qc = kept.join(' ');
+    if (counts.length && hasRealWord(qc)) {
+      var second = attempt(qc, counts);
+      if (second) return second;
+    } else if (first) return first;
+    var qr = counts.length && hasRealWord(qc) ? qc : qn;
+    var r = relaxedRows(drugs, qr);                                              // no row has every word: offer the rows that have the words that matter
+    var keptWords = r.words.join(' ');
+    r.rows = r.rows.filter(function (d) { return strengthAgrees(keptWords, d.n); });   // the kept words must still name the row's own strength ("warfarin 5" is not 15 mg)
+    if (!r.rows.length) return { status: 'none', candidates: [], total: 0 };
+    if (r.rows.length === 1 && onlyAmounts(qr, r.droppedAll)) {
+      return { status: 'one', drug: r.rows[0], candidates: r.rows, total: 1, searchedFor: keptWords, ignored: counts.concat(r.dropped) };     // "... 20 mg for 90 tablets": one medicine, and an amount to ask about
+    }
+    return { status: 'many', relaxed: true, candidates: r.rows.slice(0, 8), total: r.rows.length, searchedFor: keptWords, dropped: counts.concat(r.dropped) };
   }
 
   function priceOf(d, qty, asOf, source) {

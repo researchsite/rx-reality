@@ -1867,3 +1867,28 @@ test('R4 rx_price keeps the ASSUMED warning only when the quantity was inherited
   assert.equal(same.quantity, 90);
   assert.equal(same.quantity_assumed, undefined, 'the agent chose 90 itself');
 });
+
+// --- CodeRabbit on PR 7, third pass (R5) -----------------------------------------------------------------------------------------------
+
+test('R5 "warfarin 5 tablets" with a 10 and a 15 mg row stays ambiguous: the count does not pick a strength', () => {
+  const rows = [plain('WARFARIN 10 MG TABLET'), plain('WARFARIN 15 MG TABLET')];
+  const r = RX.resolveMedicine(rows, 'warfarin 5 tablets');
+  assert.equal(r.status, 'many');
+  assert.equal(r.candidates.length, 2);
+  assert.equal(RX.resolveMedicine(rows, 'warfarin 15 mg 5 tablets').status, 'one');
+});
+
+test('R5 a repeated number keeps its own position: "warfarin 5 tablets 5 mg" is not the 15 mg row', () => {
+  const rows = [plain('WARFARIN 15 MG TABLET')];
+  assert.notEqual(RX.resolveMedicine(rows, 'warfarin 5 tablets 5 mg').status, 'one');
+  assert.equal(RX.resolveMedicine(rows, 'warfarin 15 mg 5 tablets').status, 'one');
+});
+
+test('R5 a scan of one half of a combination is a candidate, a scan of the whole combination is exact', () => {
+  const rows = [plain('HYDROCODONE BITARTRATE-ACETAMINOPHEN 5-325 MG TABLET')];
+  assert.equal(RX.matchScan(rows, { drug: 'Hydrocodone Bitartrate', strength: '5-325 mg', form: 'tablet' }).exact, false);
+  assert.equal(RX.matchScan(rows, { drug: 'Hydrocodone', strength: '5-325 mg', form: 'tablet' }).exact, false);
+  assert.equal(RX.matchScan(rows, { drug: 'Hydrocodone Bitartrate Acetaminophen', strength: '5-325 mg', form: 'tablet' }).exact, true);
+  assert.equal(RX.matchScan(rows, { drug: 'Hydrocodone-Acetaminophen', strength: '5-325 mg', form: 'tablet' }).exact, true);
+  assert.equal(RX.matchScan([plain('LOSARTAN-HYDROCHLOROTHIAZIDE 50-12.5 MG TABLET')], { drug: 'Losartan', strength: '50 mg', form: 'tablet' }).exact, false);
+});

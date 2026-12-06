@@ -71,7 +71,7 @@ The batch was pasted by the person and fixed on `fix/r2-page` (commit 2ff29f2), 
 | R2-30 | half-cent rounding on the binary product | Fixed | R2-30 |
 | ETL | strict CSV quoting, lock around the stale check and write, no redirects | Fixed (`fix/r2-etl`) | `test_build.py`, `test_cms_source.py` |
 | R2-31 | t8: the refresh concurrency group was not pinned | Fixed (`feat/t8-weekly-refresh`) | `test_workflows.py` |
-| rest | remaining R2 rows | Fixed or covered by the commits above; the per-finding map was not kept | commit messages |
+| rest (IDs 01, 07, 10, 12, 13, 15 to 18, 20 to 22, 25 to 29) | the other R2 findings | Fixed in commits 2ff29f2 and ea9c874, **but the per-finding text, severity and test were not recorded, so these are not individually verified** (CodeRabbit flagged this) | none recorded |
 
 Also in this round, from the person: a unitless prescription number now gets a default flagged **ASSUMED** (revises F2: a small bare number for a gram or mL medicine still asks), and WebMCP tools now answer a question such as "What does acyclovir cost?" and read `drugs.json` when the page has not searched (`fix/webmcp-natural-queries`, tests WM1 to WM5).
 
@@ -117,13 +117,28 @@ CodeRabbit confirmed 12 of the R3 fixes as addressed and raised 7 new findings (
 
 | Where | Severity | Finding | Change |
 |---|---|---|---|
-| `build.py:261` | Major | Stale-lock cleanup could delete another builder's new lock | `_break_stale`: a second O_EXCL guard, and the age is checked again under it; tests for a replaced lock and a dead guard |
+| `build.py:261` | Major | Stale-lock cleanup could delete another builder's new lock | First tried a second guard file (`_break_stale`); R5 showed that races too, so it is replaced (see R5) |
 | `AGENTS.md:175` | Minor | Checklist said class/OTC ties are counted; they are not | Rule text now says only mixed-unit names are counted |
 | `docs/review-findings.md:73` | Minor | AGENTS.md cited an R2-02 row that did not exist | Row R2-02 added to the R2 table |
 | `rx-app.js:688` | Minor | A scanned reason did not refresh the scripts when that medicine was already open | `select` of the open medicine redraws the tabs and scripts |
 | `rx.js:693` | Minor | `BITARTRATE-ACETAMINOPHEN` on the row vs two words on the prescription | Both sides split on space, hyphen and slash |
 | `rx.js:960` | Minor | "warfarin 15 mg 5 tablets" returned no medicine | A number followed by a count word is not checked as a strength; it is reported in `ignored_words` |
 | `rx.js:1093` | Minor | The ASSUMED flag stayed when the agent repeated the same number | Inherited means no `quantity` argument was given |
+
+### R5: CodeRabbit on pull request 7, third pass (reviewed commit 6d6f341), 2026-12-05
+
+New findings: 6 Major, 1 Minor, plus 2 notes on the log. The rows already marked "addressed" by the reviewers are not repeated. **All valid, all fixed.**
+
+| Where | Severity | Finding | Change and test |
+|---|---|---|---|
+| `build.py` (guard) | Major | The `.break` guard file can itself be replaced between check and unlink, so two cleaners can still delete a live lock | Design change: the lock is now an OS file lock (`flock` / `msvcrt.locking`) released by the kernel when its holder dies. No stale cleanup, nothing to race, the file is never deleted. Tests: held lock gives a clear error and then works, a leftover file does not block, four threads never overlap |
+| `build.py:290` | Major | Guard-creation errors were swallowed and retried forever | Any lock error that is not "someone else holds it" ends at once as `Error: could not lock ...`; waiting is bounded by `LOCK_WAIT_SECONDS`. Test: a `PermissionError` is reported after one call |
+| `rx.js:698` | Major | A scan of "Hydrocodone Bitartrate" was exact for the combination with acetaminophen | The row's own ingredients must all be on the prescription (salts and forms excepted). Test `R5 a scan of one half of a combination` |
+| `rx.js:960` | Major | "warfarin 5 tablets" resolved to the 15 mg row | Counts are removed by position before any row is chosen; the query stays ambiguous. Test `R5 "warfarin 5 tablets"` |
+| `rx.js:963` | Major | A repeated number lost its position: "5 tablets 5 mg" priced 15 mg | Same change: each token is looked at in place. Test `R5 a repeated number` |
+| `rx-app.js:285` | Minor | Picking the open medicine wiped a finished rewrite | The same medicine changes nothing unless a scanned notice brings a new reason |
+| `rx-app.js:688` (R4 follow-up) | Minor | The reason was global, so one notice's reason could reach another medicine's script | The reason waits (`pendingReason`) and applies only when the notice's own medicine is picked. Test `test_a_scanned_reason_waits_...` |
+| `docs/review-findings.md` | Minor | R2 "rest" row claimed Fixed without per-finding evidence; R4 rows had no test for the redraw | The R2 row now says it is not individually verified; the redraw is pinned by the new page test |
 
 ### R1 follow-up: SEO (requested by the person, not a review finding)
 

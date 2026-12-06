@@ -367,3 +367,15 @@ def test_the_cache_version_is_checked_per_asset_not_by_count() -> None:
     assert set(found) == {"rx.css", "rx.js", "rx-webmcp.js", "rx-app.js"}, found
     assert all(re.fullmatch(r"\d{8,}", v) for v in found.values()), found
     assert len(set(found.values())) == 1, found
+
+
+def test_a_scanned_reason_waits_for_its_own_medicine_and_a_same_medicine_pick_keeps_a_rewrite() -> None:
+    """CodeRabbit PR 7 (R5): the reason is applied only when the scanned notice's medicine is picked; picking the open medicine again changes nothing else."""
+    app = (PAGE / "rx-app.js").read_text(encoding="utf-8")
+    assert "S.pendingReason = { reason: m.reason, word: RX.scanWords(forMedicine).split(' ')[0] };" in app
+    assert "var pend = S.pendingReason && RX.scanWords(d.n).split(' ')[0] === S.pendingReason.word ? S.pendingReason : null;" in app
+    start = app.index("if (d === S.drug) {")
+    block = app[start : app.index("return;", start)]
+    assert "if (pend) setReason(pend.reason);" in block and "aiReset" not in block      # redraws on a new reason, never wipes a rewrite otherwise
+    assert app.count("if (pend) setReason(pend.reason);") == 2
+    assert "S.pendingReason = null;" in app
