@@ -5,7 +5,7 @@ name: refresh-nadac
 # scripts/publish-to-site.ps1 (see README, "Weekly refresh"). The build step fails loudly (AGENTS.md rule 4):
 # a broken CMS download makes this job fail and leaves data/drugs.json untouched.
 #
-# DISABLED UNTIL the build command exists (issue "ETL: build_nadac"). Remove the `if: false` line then.
+# The build command exists (T2), so the job is enabled. Run it by hand from the Actions tab (workflow_dispatch) to try it.
 
 on:
   schedule:
@@ -16,9 +16,12 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: refresh-nadac          # one refresh at a time: two runs must not write the same branch
+  cancel-in-progress: false
+
 jobs:
   refresh:
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
