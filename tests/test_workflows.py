@@ -23,5 +23,5 @@ def test_it_only_proposes_the_data_file_through_a_pull_request_and_never_pushes_
 
 
 def test_two_runs_cannot_overlap_and_the_install_uses_the_lock_file() -> None:
-    assert "concurrency:" in TEXT and "cancel-in-progress: false" in TEXT
+    assert "concurrency:" in TEXT and "group: refresh-nadac" in TEXT and "cancel-in-progress: false" in TEXT
     assert "uv sync --locked" in TEXT
