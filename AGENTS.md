@@ -76,19 +76,28 @@ page ships).
    rule closes.
 
 6. **Nothing a person does is stored or sent.** The search text, the quantity, the denial reason, the doctor
-   note and the optional note for the on-device model stay in memory in the tab. No `localStorage`,
+   note, the insurance message, the prescription photo and the optional note for the on-device model stay in memory in the tab. No `localStorage`,
    `sessionStorage`, cookie or IndexedDB for them, no request that carries them. The only thing sent to the
    on-device model is non-identifying context (drug name, reason, quantity, the person's optional note), and
-   only when the person turns it on. Analytics counts page views and clicks only: every input and every area that
+   only when the person turns it on (a prescription photo and a rejection-notice photo are the two exceptions to "non-identifying": a photo
+   goes to the on-device model only, and the model is told to return no names, member IDs, claim numbers or amounts). Analytics counts page views and clicks only: every input and every area that
    shows what a person typed carries `data-clarity-mask="True"`, and `tests/test_site_pages.py` fails when one
    loses it.
    Applies to: everything in `site/rx-reality/`.
    Why: a medication is health information; a privacy promise that code can break must be tested.
 
-7. **On-device AI never touches a price and is never required.** Chrome's built-in model (`LanguageModel`) may
-   only reword the doctor message. It is off until the person asks, its output is shown as text, labelled as
-   written by the model, and the deterministic template is always available and always the fallback. No API key,
-   no backend, no bring-your-own-key.
+7. **On-device AI never touches a price and is never required.** Chrome's built-in model (`LanguageModel`) may do three things only:
+   reword the doctor message; read a prescription photo the person chooses, to propose medicine names, strengths, forms and quantities; and
+   read a rejection-notice photo the person chooses, to copy out which medicines were rejected and the message printed for each (the person
+   asked for this on 2026-12-05, see `docs/review-findings.md` F9). It is off until the person asks. Its output is shown as text and labelled as
+   read or written by the model. For a photo the person must pick the matching medicine before anything is priced, and only the whitelisted
+   fields of the answer are kept: for a prescription line `drug_name`, `strength`, `form`, `quantity`, `quantity_unit`, `days_supply`,
+   `directions` (`RX.parseScan`); for a rejection `medicine`, `message` (`RX.parseDenialScan`). The model is told to return no names, IDs
+   or amounts. A reworded doctor message may contain no number the page did not give (`RX.aiReplyOk`). The photo is processed on the device:
+   never uploaded, never stored, never shown back. The deterministic path (typing a name or a message, the template, the built-in samples) is
+   always available and is the fallback. No API key, no backend, no bring-your-own-key. The explanation of a rejection comes from a fixed
+   table (`RX.DENIALS`), never from the model. The tools offered to the visitor's own agent (`docs/webmcp.md`) are the page's own arithmetic
+   and tables: they keep nothing, and their only request is the same-origin read of `drugs.json` (the file the page loads) when the page has not supplied it; no argument goes into that request.
    Applies to: `site/rx-reality/`.
    Why: see rule 1; and the page must work for the many people whose browser has no model.
 
@@ -162,6 +171,10 @@ A coding task is done only when all of these hold. Findings come from any review
    not JSON, wrong shape or types, empty, huge, negative, blank price, non-numeric price. Each ends in `Error: ...`
    and a non-zero exit (Python) or a designed message (page); never a traceback or a half result.
 3. **Ambiguity is an error, not a guess** (two CSV files, two rows that tie, two drugs with the same name).
+   One documented exception: when a drug name is sold in more than one pricing unit, the build prices
+   it in the most common unit (the alphabetically first on a tie) and prints how many such names there are (a tie on class or OTC flag is
+   resolved the same way, deterministically, and is not counted), and `docs/drugs-schema.md` says so.
+   Reason: failing on it would stop the build for the real file (12 names on 2026-12-02); decided by the owner on 2026-12-05 (`docs/review-findings.md` R2-02).
 4. **One source of truth.** Search for an existing helper, constant or regex before writing a new one.
 5. **Every fix has a test that fails without it.** At-the-limit cases are tested, not only over and under.
 6. **Ask what else a fix touches.** Grep for other callers and other copies of the same idea.

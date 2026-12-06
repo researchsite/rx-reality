@@ -1,0 +1,13 @@
+{
+  "identifier": "fbb83258-11c7-47f5-8b18-5f8e79f7e704",
+  "title": "NADAC (National Average Drug Acquisition Cost) 2026",
+  "distribution": [
+    {
+      "@type": "dcat:Distribution",
+      "format": "csv",
+      "downloadURL": "https://download.medicaid.gov/data/nadac-national-average-drug-acquisition-cost-12-02-2026.csv",
+      "describedBy": "https://data.medicaid.gov/api/1/metastore/schemas/data-dictionary/items/de58d5ec-4515-494e-ae3f-620200f72989",
+      "describedByType": "application/vnd.tableschema+json"
+    }
+  ]
+}

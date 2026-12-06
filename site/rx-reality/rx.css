@@ -36,10 +36,81 @@
 .rw-rx-kpi-val { font-family: var(--rw-font-mono); font-size: 1.05rem; font-weight: 700; }
 .rw-rx-kpi-lbl { font-size: 0.75rem; color: var(--rw-text-muted); }
 
+/* Tabs: one task per tab (S4: 44px targets, visible focus) */
+.rw-rx-wrap { position: relative; }
+.rw-rx-nav { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--rw-border); }
+.rw-rx-nav-btn { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 44px; padding: 0.4rem 0.95rem; border-radius: var(--rw-r-full); border: 1px solid var(--rw-border); background: var(--rw-card); color: var(--rw-text-muted); font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+.rw-rx-nav-btn:hover { border-color: var(--rw-border-strong); color: var(--rw-text); }
+.rw-rx-nav-btn[aria-selected="true"] { background: var(--rw-text); border-color: var(--rw-text); color: var(--rw-bg); }
+.rw-rx-nav-step { display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem; border-radius: 50%; background: var(--rw-bg-subtle); color: var(--rw-text-muted); font-family: var(--rw-font-mono); font-size: 0.75rem; }
+.rw-rx-nav-btn[aria-selected="true"] .rw-rx-nav-step { background: var(--rw-orange); color: var(--rw-text-inverse); }
+.rw-rx-panel { margin-bottom: 1.25rem; }
+.rw-rx-panel-title { font-family: var(--rw-font-display); font-size: 1.2rem; margin: 0 0 0.5rem; }
+.rw-rx-steps { margin: 0 0 0.9rem; padding-left: 1.2rem; font-size: 0.88rem; color: var(--rw-text-muted); }
+.rw-rx-steps li { margin-bottom: 0.2rem; }
+.rw-rx-demo-banner { margin-bottom: 0.8rem; padding: 0.6rem 0.9rem; border: 1px dashed var(--rw-border-strong); border-radius: var(--rw-r); background: var(--rw-bg-subtle); font-size: 0.85rem; }
+.rw-rx-about { margin: 0 0 1rem; padding: 0 1rem 0.8rem; border: 1px solid var(--rw-border); border-radius: var(--rw-r-md); background: var(--rw-card); }
+.rw-rx-about summary { display: flex; align-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
+.rw-rx-about .rw-rx-kpis { border-top: 0; padding-top: 0.4rem; }
+
+/* The little "i": a plain-English explanation of a term. The hit area is 44px, the drawn icon is smaller. */
+.rw-rx-info { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1.3rem; height: 1.3rem; padding: 0; margin: 0 0.1rem; border-radius: 50%; border: 1px solid var(--rw-border-strong); background: var(--rw-card); color: var(--rw-link); font-family: var(--rw-font-display); font-size: 0.78rem; font-weight: 700; font-style: italic; line-height: 1; vertical-align: middle; cursor: pointer; }
+.rw-rx-info::after { content: ""; position: absolute; inset: -12px; }
+.rw-rx-info:hover, .rw-rx-info[aria-expanded="true"] { background: var(--rw-orange-light); border-color: var(--rw-orange); }
+/* The tap area of an icon reaches 12px past it. Two icons side by side need 24px between them, or one tap area covers part of the other. */
+.rw-rx-info + .rw-rx-info, .rw-rx-info + .rw-rx-term-chip, .rw-rx-term-chip + .rw-rx-info { margin-left: 1.5rem; }
+.rw-rx-term-chip { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 44px; padding: 0.15rem 0.7rem; margin: 0 0.35rem 0.35rem 0; border-radius: var(--rw-r-full); border: 1px solid var(--rw-border); background: var(--rw-bg-subtle); color: var(--rw-text); font-size: 0.78rem; cursor: pointer; }
+.rw-rx-term-chip:hover { border-color: var(--rw-orange); }
+.rw-rx-term-chip .rw-rx-info-dot { display: inline-flex; align-items: center; justify-content: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 1px solid var(--rw-border-strong); color: var(--rw-link); font-family: var(--rw-font-display); font-size: 0.7rem; font-weight: 700; font-style: italic; }
+.rw-rx-pop { position: absolute; z-index: 30; width: max-content; max-width: min(21rem, calc(100% - 1rem)); padding: 0.7rem 0.85rem; background: var(--rw-card); color: var(--rw-text); border: 1px solid var(--rw-border-strong); border-radius: var(--rw-r); box-shadow: var(--rw-shadow-md); font-size: 0.85rem; }
+.rw-rx-pop strong { display: block; margin-bottom: 0.2rem; font-family: var(--rw-font-display); }
+
+/* One card per scanned medicine, and My list */
+.rw-rx-item { padding: 0.8rem 0.9rem; margin-top: 0.6rem; border: 1px solid var(--rw-border); border-radius: var(--rw-r); background: var(--rw-card); }
+.rw-rx-item h3 { font-family: var(--rw-font-display); font-size: 0.98rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+.rw-rx-item-said { font-size: 0.82rem; color: var(--rw-text-muted); margin: 0 0 0.5rem; }
+.rw-rx-item select { width: 100%; min-height: 44px; margin: 0.25rem 0 0.6rem; }
+.rw-rx-item-qty { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; }
+.rw-rx-item-price { margin: 0 0 0.6rem; }
+.rw-rx-item-price .rw-rx-calc { margin-bottom: 0.4rem; }
+.rw-rx-item-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.rw-rx-list-out { display: grid; gap: 0.5rem; margin-bottom: 0.75rem; }
+.rw-rx-list-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 0.6rem; align-items: center; padding: 0.6rem 0.8rem; border: 1px solid var(--rw-border); border-radius: var(--rw-r); background: var(--rw-card); }
+.rw-rx-list-name { font-family: var(--rw-font-display); font-size: 0.9rem; font-weight: 700; overflow-wrap: anywhere; }
+.rw-rx-list-money { font-family: var(--rw-font-mono); font-size: 0.85rem; text-align: right; }
+.rw-rx-list-total { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.6rem; }
+.rw-rx-list-text { margin: 0.6rem 0 0; padding: 0.7rem; border: 1px solid var(--rw-border); border-radius: var(--rw-r); background: var(--rw-bg-alt); font-family: var(--rw-font-mono); font-size: 0.78rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rw-rx-list-text[hidden] { display: none; }
+@media (max-width: 640px) {
+  .rw-rx-list-row { grid-template-columns: 1fr 1fr; }
+  .rw-rx-nav-btn { flex: 1 1 calc(50% - 0.4rem); justify-content: center; }
+}
+
+/* Scan a prescription, and the insurance-message explainer */
+.rw-rx-scan { margin: 0 0 0.9rem; }
+.rw-rx-scan-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.rw-rx-scan-note { font-size: 0.8rem; color: var(--rw-text-muted); margin: 0.4rem 0 0.6rem; max-width: 72ch; }
+.rw-rx-scan-out { margin-top: 0.5rem; padding: 0.8rem 0.9rem; border: 1px solid var(--rw-border); border-left: 3px solid var(--rw-indigo); border-radius: var(--rw-r); background: var(--rw-bg-alt); font-size: 0.88rem; }
+.rw-rx-scan-out:empty { margin: 0; padding: 0; border: 0; }
+.rw-rx-scan-out p { margin: 0 0 0.4rem; }
+.rw-rx-scan-pick { display: grid; gap: 0.35rem; margin-top: 0.5rem; }
+.rw-rx-scan-pick button { min-height: 44px; display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.4rem 0.7rem; border: 1px solid var(--rw-border); border-radius: var(--rw-r-sm); background: var(--rw-card); color: var(--rw-text); font-size: 0.83rem; text-align: left; cursor: pointer; }
+.rw-rx-scan-pick button:hover { background: var(--rw-bg-subtle); }
+.rw-rx-deny { background: var(--rw-card); border: 1px solid var(--rw-border); border-radius: var(--rw-r-lg); padding: 1.1rem 1.3rem; margin-bottom: 1.25rem; box-shadow: var(--rw-shadow-xs); }
+.rw-rx-deny-title { font-family: var(--rw-font-display); font-size: 1.05rem; margin: 0; }
+.rw-rx-deny-out { display: grid; gap: 0.6rem; margin-top: 0.4rem; }
+.rw-rx-deny-card { border: 1px solid var(--rw-border); border-left: 3px solid var(--rw-orange); border-radius: var(--rw-r); background: var(--rw-bg-alt); padding: 0.7rem 0.9rem; }
+.rw-rx-deny-card h3 { font-family: var(--rw-font-display); font-size: 0.95rem; margin: 0 0 0.3rem; }
+.rw-rx-deny-card p { margin: 0 0 0.4rem; font-size: 0.88rem; }
+.rw-rx-deny-card ul { margin: 0 0 0.5rem 1.1rem; padding: 0; font-size: 0.85rem; color: var(--rw-text-muted); }
+.rw-rx-deny-lbl { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--rw-text-muted); margin: 0.2rem 0; }
+
 /* Designed states: loading, missing file, invalid file, no match (S5) */
 .rw-rx-state { display: flex; flex-direction: column; gap: 0.35rem; align-items: flex-start; padding: 1rem 1.15rem; margin-bottom: 1rem; border: 1px solid var(--rw-border); border-left: 3px solid var(--rw-orange); border-radius: var(--rw-r); background: var(--rw-bg-alt); color: var(--rw-text-muted); font-size: 0.9rem; }
 .rw-rx-state strong { color: var(--rw-text); font-family: var(--rw-font-display); }
-.rw-rx-state[hidden], .rw-rx-layout[hidden], .rw-rx-detail[hidden], .rw-rx-forms[hidden], .rw-rx-badge[hidden], .rw-rx-btn[hidden] { display: none; }
+.rw-rx-wrap [hidden] { display: none; } /* the classes below set display, which would otherwise beat the hidden attribute */
+.rw-rx-grid > .rw-rx-state { grid-column: 1 / -1; margin-bottom: 0; }
+.rw-rx-qty-hint { font-size: 0.75rem; color: var(--rw-text-muted); }
 
 /* Layout: filters on the left, results and the detail card on the right */
 .rw-rx-layout { display: grid; grid-template-columns: 265px minmax(0, 1fr); gap: 1.25rem; align-items: start; }
@@ -100,7 +171,9 @@
 .rw-rx-forms-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
 .rw-rx-forms-list button { width: 100%; min-height: 44px; display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.4rem 0.7rem; border: 1px solid var(--rw-border); border-radius: var(--rw-r-sm); background: var(--rw-card); color: var(--rw-text); font-size: 0.83rem; text-align: left; cursor: pointer; }
 .rw-rx-forms-list button:hover { background: var(--rw-bg-subtle); }
-.rw-rx-forms-list .rw-rx-mono { white-space: nowrap; }
+.rw-rx-forms-list li { min-width: 0; }
+.rw-rx-forms-list button { flex-wrap: wrap; overflow-wrap: anywhere; }
+.rw-rx-forms-list .rw-rx-mono { white-space: normal; }
 
 /* Counter scripts */
 .rw-rx-scripts { border-top: 1px solid var(--rw-border); padding-top: 0.9rem; }
@@ -112,6 +185,9 @@
 .rw-rx-box-txt { font-size: 0.9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rw-rx-box-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
 .rw-rx-note-field { display: grid; gap: 0.25rem; margin-bottom: 0.65rem; font-size: 0.8rem; color: var(--rw-text-muted); }
+.rw-rx-copy-status { min-height: 1.2em; font-size: 0.8rem; font-weight: 600; color: var(--rw-text-muted); margin: 0.25rem 0 0; }
+.rw-rx-ai { margin-top: 0.75rem; }
+.rw-rx-box--ai { border-left: 3px solid var(--rw-indigo); margin-top: 0.5rem; }
 .rw-rx-foot { font-size: 0.75rem; color: var(--rw-text-subtle); margin: 0.9rem 0 0; }
 
 @media (max-width: 900px) {
@@ -127,3 +203,13 @@
 @media (prefers-reduced-motion: reduce) {
   .rw-rx-btn { transition: none; }
 }
+
+/* Common questions (also published as FAQ structured data: the text here and there is the same) */
+.rw-rx-faq { margin-top: 1rem; padding-top: 0.5rem; border-top: 1px solid var(--rw-border); }
+.rw-rx-faq dl { margin: 0; }
+.rw-rx-faq dt { margin-top: 0.8rem; font-weight: 700; }
+.rw-rx-faq dd { margin: 0.2rem 0 0; font-size: 0.9rem; color: var(--rw-text-muted); }
+
+/* An amount the page made up (a prescription with no unit). It must never look like a printed or typed number. */
+.rw-rx-assumed { margin: 0.4rem 0; padding: 0.5rem 0.75rem; border: 2px dashed var(--rw-orange); border-radius: var(--rw-r); background: var(--rw-orange-light); color: var(--rw-text); font-size: 0.85rem; font-weight: 600; }
+.rw-rx-assumed strong { color: var(--rw-orange-hover); text-transform: uppercase; letter-spacing: 0.03em; }

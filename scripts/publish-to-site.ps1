@@ -5,8 +5,9 @@
 # Optional: -SiteRepo "C:\path\to\rawweightfinal"
 #
 # Layout (the folder is self-contained; paths inside are relative, so the page works in both places):
-#   site/rx-reality/index.html, rx.css, rx.js   ->  rx-reality/
+#   site/rx-reality/index.html, rx.css, rx.js, rx-app.js  ->  rx-reality/
 #   data/drugs.json (the REAL file)             ->  rx-reality/data/drugs.json
+#   assets/og/rx-reality-og.png (share image)   ->  images/rx-reality-og.png  (the site's own /images folder, like its other share images)
 # It refuses to publish the labelled sample file, a file older than 14 days, or a file that fails the checks below.
 # It never touches the site's includes/ (nav, footer, brand.css) and does not register the page: the site's own job
 # does nav, ?v=, sitemap and llms.txt (see _private/guides/publish_runbook.md, kept locally).
@@ -27,12 +28,15 @@ $age = ((Get-Date) - [datetime]::ParseExact($json.as_of, "yyyy-MM-dd", $null)).T
 if ($age -gt $MaxAgeDays) { throw "data\drugs.json is as of $($json.as_of), $([int]$age) days old (limit $MaxAgeDays): refresh it first" }
 
 $plan = @()   # @{ From = <full path>; To = <path relative to the site project> }
-foreach ($f in @("index.html", "rx.css", "rx.js")) {
+foreach ($f in @("index.html", "rx.css", "rx.js", "rx-app.js", "rx-webmcp.js", "webmcp-tools.json", "sample-prescription.svg", "sample-rejection.svg")) {
     $p = Join-Path $src $f
     if (-not (Test-Path $p)) { throw "Missing $p" }
     $plan += @{ From = $p; To = "rx-reality\$f" }
 }
 $plan += @{ From = $dataFile; To = "rx-reality\data\drugs.json" }
+$og = Join-Path $root "assets\og\rx-reality-og.png"
+if (-not (Test-Path $og)) { throw "Missing $og" }
+$plan += @{ From = $og; To = "images\rx-reality-og.png" }
 
 foreach ($p in $plan) {
     $dst = Join-Path $SiteRepo $p.To
@@ -46,4 +50,4 @@ foreach ($p in $plan) {
 }
 Write-Host "data as of $($json.as_of), $($json.count) drugs"
 if (-not $Apply) { Write-Host ""; Write-Host "Dry run. Add -Apply to copy." }
-else { Write-Host ""; Write-Host "Next, in the site project: git add rx-reality  (explicit path, never git add -A), commit, PR into gh-pages." }
+else { Write-Host ""; Write-Host "Next, in the site project: git add rx-reality images/rx-reality-og.png  (explicit paths, never git add -A), commit, PR into gh-pages." }

@@ -27,3 +27,6 @@ site/favicon.svg
 site/site.webmanifest
 site/images/
 site/rx-reality/data/
+
+# Output lock next to data files (kept, never committed)
+*.json.lock
