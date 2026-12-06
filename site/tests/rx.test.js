@@ -1925,3 +1925,10 @@ test('a cream or ointment starts at 1 gram (the page and an agent that gives no 
   assert.equal(r.quantity, 1);
   assert.equal(r.quantity_was_defaulted, true);
 });
+
+test('R7 the rx_price description quotes the unit defaults from the constants (30 / 1 / 30), not a second copy', () => {
+  const t = RX.agentTools(() => null).find((x) => x.name === 'rx_price');
+  const want = [RX.UNIT_PRESETS.EA, RX.UNIT_PRESETS.GM, RX.UNIT_PRESETS.ML].map((u) => u.defaultQty).join(' / ');
+  assert.equal(want, '30 / 1 / 30');
+  assert.ok(t.description.includes('default for the unit (' + want + ')'));
+});

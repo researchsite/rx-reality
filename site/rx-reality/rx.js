@@ -1119,7 +1119,7 @@
       },
       {
         name: 'rx_price',
-        description: 'Price one medicine for a quantity: what pharmacies pay (wholesale, CMS NADAC) and the fair cash target. `medicine` may be a name or a whole question (\"What does acyclovir cost?\"): question words are ignored. It must identify exactly one row; if it matches several you get the candidates back and must ask the person. If `medicine` is left out, the medicine open on the page is used (with the quantity shown there). quantity is a count of tablets/units for EA medicines, grams for GM and millilitres for ML. Omit quantity to use the default for the unit (30 / 15 / 30) and say so.',
+        description: 'Price one medicine for a quantity: what pharmacies pay (wholesale, CMS NADAC) and the fair cash target. `medicine` may be a name or a whole question (\"What does acyclovir cost?\"): question words are ignored. It must identify exactly one row; if it matches several you get the candidates back and must ask the person. If `medicine` is left out, the medicine open on the page is used (with the quantity shown there). quantity is a count of tablets/units for EA medicines, grams for GM and millilitres for ML. Omit quantity to use the default for the unit (' + UNIT_PRESETS.EA.defaultQty + ' / ' + UNIT_PRESETS.GM.defaultQty + ' / ' + UNIT_PRESETS.ML.defaultQty + ') and say so.',
         inputSchema: { type: 'object', properties: { medicine: str('Full or partial name, e.g. "ATORVASTATIN 20 MG TABLET" or "atorvastatin 20".'), quantity: { type: 'integer', minimum: 1, maximum: MAX_QTY, description: 'Amount in the medicine\'s own unit.' } }, additionalProperties: false },
         execute: guarded(function (host, data, a) {
           var r = which(host, data, a.medicine);
